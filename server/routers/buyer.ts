@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createRouter, publicQuery } from "../middleware";
-import { findAll, findById, insert, update, remove, count } from "../queries/connection";
+import { db } from "../db/engine";
+import { findAll, findById, insert, update, remove } from "../queries/connection";
 import type { Buyer, Transaction } from "../queries/connection";
 
 export const buyerRouter = createRouter({
@@ -15,7 +16,7 @@ export const buyerRouter = createRouter({
       }).optional()
     )
     .query(async ({ input }) => {
-      let items = findAll<Buyer>("buyers");
+      let items = findAll<Buyer>("buyers").filter(b => b.id > 0); // exclude system buyer
       const allTxs = findAll<Transaction>("transactions").filter(t => !t.deleted);
 
       // Apply search
@@ -34,23 +35,41 @@ export const buyerRouter = createRouter({
 
       const total = items.length;
 
-      const allBills = findAll<any>("bills") || [];
+      // Calculate parcels via bills joined through transactions
+      // Build a map of buyerId -> parcel count from bills (real bills only, id > 0)
+      const billParcelMap = new Map<number, number>();
+      const billRows = db.prepare(`
+        SELECT t.buyerId, COALESCE(t.parcel, 1) as parcel
+        FROM transactions t
+        JOIN bills b ON b.transactionId = t.id
+        WHERE b.id > 0 AND t.deleted = 0
+      `).all() as any[];
+      for (const r of billRows) {
+        billParcelMap.set(r.buyerId, (billParcelMap.get(r.buyerId) || 0) + (r.parcel || 1));
+      }
 
       // Calculate outstanding for each buyer
       const itemsWithStats = items.map(buyer => {
         const buyerTxs = allTxs.filter(t => t.buyerId === buyer.id);
         const totalsales = buyerTxs
           .filter(t => t.transactionType === "sale")
-          .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+          .reduce((sum, t) => sum + Number(t.amount), 0);
         const totalPaid = buyerTxs
           .filter(t => t.transactionType === "payment")
-          .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+          .reduce((sum, t) => sum + Number(t.amount), 0);
 
-        const buyerBills = allBills.filter(b => b.buyerId === buyer.id);
-        const totalParcels = buyerBills.reduce((sum, b) => sum + (b.parcel !== undefined ? (b.parcel ?? 1) : 1), 0);
+        const totalParcels = billParcelMap.get(buyer.id) || 0;
+
+        // Resolve defaultTransportName from transports
+        let defaultTransportName: string | null = null;
+        if (buyer.defaultTransportId) {
+          const tr = db.prepare(`SELECT name FROM transports WHERE id = ?`).get(buyer.defaultTransportId) as any;
+          defaultTransportName = tr?.name || null;
+        }
 
         return {
           ...buyer,
+          defaultTransportName,
           totalsales,
           totalPaid,
           outstanding: totalsales - totalPaid,
@@ -81,23 +100,18 @@ export const buyerRouter = createRouter({
       })
     )
     .mutation(async ({ input }) => {
-      const now = new Date().toISOString();
       const result = insert<Buyer>("buyers", {
         companyName: input.companyName,
         contactPerson: input.contactPerson || null,
         phone: input.phone || null,
         gstNumber: input.gstNumber || null,
-        creditLimit: input.creditLimit.toFixed(2),
+        creditLimit: input.creditLimit,
         address: input.address || null,
         city: input.city || null,
         state: input.state || null,
         stateCode: input.stateCode || null,
         defaultTransportId: input.defaultTransportId || null,
-        defaultTransportName: input.defaultTransportName || null,
-        riskScore: "5.0",
-        createdAt: now,
-        updatedAt: now,
-      });
+      } as any);
 
       return { id: result.id, message: "Buyer created successfully" };
     }),
@@ -120,23 +134,21 @@ export const buyerRouter = createRouter({
       })
     )
     .mutation(async ({ input }) => {
-      const { id, ...updateData } = input;
+      const { id, defaultTransportName, ...updateData } = input;
 
-      const updateValues: Partial<Buyer> = {};
+      const updateValues: Record<string, any> = {};
       if (updateData.companyName !== undefined) updateValues.companyName = updateData.companyName;
       if (updateData.contactPerson !== undefined) updateValues.contactPerson = updateData.contactPerson || null;
       if (updateData.phone !== undefined) updateValues.phone = updateData.phone || null;
       if (updateData.gstNumber !== undefined) updateValues.gstNumber = updateData.gstNumber || null;
-      if (updateData.creditLimit !== undefined) updateValues.creditLimit = updateData.creditLimit.toFixed(2);
+      if (updateData.creditLimit !== undefined) updateValues.creditLimit = updateData.creditLimit;
       if (updateData.address !== undefined) updateValues.address = updateData.address || null;
       if (updateData.city !== undefined) updateValues.city = updateData.city || null;
       if (updateData.state !== undefined) updateValues.state = updateData.state || null;
       if (updateData.stateCode !== undefined) updateValues.stateCode = updateData.stateCode || null;
       if (updateData.defaultTransportId !== undefined) updateValues.defaultTransportId = updateData.defaultTransportId;
-      if (updateData.defaultTransportName !== undefined) updateValues.defaultTransportName = updateData.defaultTransportName;
-      updateValues.updatedAt = new Date().toISOString();
 
-      const result = update<Buyer>("buyers", id, updateValues);
+      const result = update<Buyer>("buyers", id, updateValues as any);
       if (!result) throw new Error("Buyer not found");
 
       return { id, message: "Buyer updated successfully" };
@@ -170,13 +182,20 @@ export const buyerRouter = createRouter({
 
       const totalsales = allTxs
         .filter(t => t.transactionType === "sale")
-        .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+        .reduce((sum, t) => sum + Number(t.amount), 0);
       const totalPaid = allTxs
         .filter(t => t.transactionType === "payment")
-        .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+        .reduce((sum, t) => sum + Number(t.amount), 0);
+
+      let defaultTransportName: string | null = null;
+      if (buyer.defaultTransportId) {
+        const tr = db.prepare(`SELECT name FROM transports WHERE id = ?`).get(buyer.defaultTransportId) as any;
+        defaultTransportName = tr?.name || null;
+      }
 
       return {
         ...buyer,
+        defaultTransportName,
         totalsales,
         totalPaid,
         outstanding: totalsales - totalPaid,
@@ -209,7 +228,7 @@ export const buyerRouter = createRouter({
 
       let balance = 0;
       const items = txItems.map(tx => {
-        const amount = parseFloat(tx.amount);
+        const amount = Number(tx.amount);
         const debit = tx.transactionType === "sale" ? amount : 0;
         const credit = tx.transactionType === "payment" ? amount : 0;
         balance = balance + debit - credit;
@@ -238,7 +257,7 @@ export const buyerRouter = createRouter({
   riskAnalysis: publicQuery
     .input(z.object({ search: z.string().optional() }).optional())
     .query(async ({ input }) => {
-      let allBuyers = findAll<Buyer>("buyers");
+      let allBuyers = findAll<Buyer>("buyers").filter(b => b.id > 0);
 
       if (input?.search) {
         const searchLower = input.search.toLowerCase();
@@ -252,13 +271,13 @@ export const buyerRouter = createRouter({
         const buyerTxs = allTxs.filter(t => t.buyerId === buyer.id);
         const totalsales = buyerTxs
           .filter(t => t.transactionType === "sale")
-          .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+          .reduce((sum, t) => sum + Number(t.amount), 0);
         const totalPaid = buyerTxs
           .filter(t => t.transactionType === "payment")
-          .reduce((sum, t) => sum + parseFloat(t.amount), 0);
+          .reduce((sum, t) => sum + Number(t.amount), 0);
         const outstanding = totalsales - totalPaid;
 
-        const creditLimit = parseFloat(buyer.creditLimit || "0");
+        const creditLimit = Number(buyer.creditLimit) || 0;
         const utilization = creditLimit > 0 ? outstanding / creditLimit : 0;
 
         let riskScore = 5;
@@ -311,7 +330,6 @@ export const buyerRouter = createRouter({
       let imported = 0;
       let failed = 0;
       const errors: Array<{ row: number; message: string }> = [];
-      const now = new Date().toISOString();
 
       for (let i = 0; i < input.buyers.length; i++) {
         const buyer = input.buyers[i];
@@ -321,15 +339,12 @@ export const buyerRouter = createRouter({
             contactPerson: buyer.contactPerson || null,
             phone: buyer.phone || null,
             gstNumber: buyer.gstNumber || null,
-            creditLimit: (buyer.creditLimit || 0).toFixed(2),
+            creditLimit: buyer.creditLimit || 0,
             address: buyer.address || null,
             city: buyer.city || null,
             state: buyer.state || null,
             stateCode: buyer.stateCode || null,
-            riskScore: "5.0",
-            createdAt: now,
-            updatedAt: now,
-          });
+          } as any);
           imported++;
         } catch (err: any) {
           failed++;

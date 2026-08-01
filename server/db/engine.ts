@@ -379,8 +379,6 @@ END;
 // Initialize Schema
 db.exec(SCHEMA_SQL);
 
-
-
 // ─── Generic CRUD Operations ─────────────────────────────
 type TableName =
   | "users"
@@ -566,3 +564,5 @@ export function createBillWithItems<
 export function initializeSchema(db: ExecutableDb): void {
   db.exec(SCHEMA_SQL);
 }
+
+

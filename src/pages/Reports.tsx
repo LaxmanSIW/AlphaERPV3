@@ -72,10 +72,10 @@ export default function Reports() {
       </div>
 
       {/* Content */}
-      {activeTab === "outstanding" && <OutstandingReport />}
+       {activeTab === "outstanding" && <OutstandingReport />}
       {activeTab === "statement" && <BuyerStatementReport />}
       {activeTab === "movement" && <TrouserMovementReport />}
-      {activeTab === "sales" && <salesReport />}
+      {activeTab === "sales" && <SalesReport />}
       {activeTab === "itemMovement" && <ItemMovementReport />}
       {activeTab === "items" && <ItemPerformanceReport />}
       {activeTab === "gst" && <GstTaxSummaryReport />}
@@ -515,7 +515,7 @@ function TrouserMovementReport() {
 }
 
 // ─── sales (Monthly / Weekly) Report ─────────────────────
-function salesReport() {
+function SalesReport() {
   const [period, setPeriod] = useState<"Monthly" | "Weekly">("Monthly");
   const [paymentType, setPaymentType] = useState<"ALL" | "CC" | "CS">("ALL");
   const [startDate, setStartDate] = useState("");

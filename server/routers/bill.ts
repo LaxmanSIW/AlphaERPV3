@@ -1,52 +1,77 @@
 import { z } from "zod";
-import { createRouter, publicQuery, adminQuery } from "../middleware";
-import {
-  findAll,
-  findById,
-  findOne,
-  insert,
-  update,
-  remove,
-} from "../queries/connection";
-import type { Bill, BillItem, Company, Buyer } from "../queries/connection";
+import { createRouter, adminQuery } from "../middleware";
+import { db } from "../db/engine";
+import { findAll, findById, insert, update, remove } from "../queries/connection";
+import type { Bill, Company, Buyer } from "../queries/connection";
 
 // Helper to auto-generate bill number
 function generateNextBillNumber(): string {
-  const bills = findAll<Bill>("bills");
+  const bills = db
+    .prepare(`SELECT billNumber FROM bills WHERE id > 0 ORDER BY id DESC LIMIT 1`)
+    .get() as any;
   const companies = findAll<Company>("companies");
   const company = companies[0];
   const startingStr = company?.startingBillNumber || "0001";
 
-  // Parse startingStr
   const matchStart = startingStr.match(/^(\d+)/);
   const startNum = matchStart ? parseInt(matchStart[1], 10) : 1;
   const padLen = startingStr.length;
 
-  if (bills.length === 0) {
+  if (!bills) {
     return String(startNum).padStart(padLen, "0");
   }
 
-  // Get the last bill by id descending
-  const sortedBills = [...bills].sort((a, b) => b.id - a.id);
-  const lastBill = sortedBills[0];
-  const lastNumStr = lastBill.billNumber;
-
-  // Extract leading digits from last bill number (ignoring any trailing / or date if it exists)
-  const matchDigits = lastNumStr.match(/^(\d+)/);
+  const matchDigits = bills.billNumber.match(/^(\d+)/);
   if (matchDigits) {
     const lastSeq = parseInt(matchDigits[1], 10);
     const nextSeq = Math.max(lastSeq + 1, startNum);
     return String(nextSeq).padStart(padLen, "0");
   }
 
-  const nextSeq = Math.max(bills.length + 1, startNum);
-  return String(nextSeq).padStart(padLen, "0");
+  return String(startNum).padStart(padLen, "0");
+}
+
+// Enrich a bill row with buyer info and computed totalAmount (frontend expects these)
+function enrichBill(bill: any): any {
+  const buyer = bill.buyerId
+    ? (db.prepare(`SELECT companyName, gstNumber, address, phone FROM buyers WHERE id = ?`).get(bill.buyerId) as any)
+    : null;
+  const transport = bill.transportId
+    ? (db.prepare(`SELECT name, vehicleNumber, phone FROM transports WHERE id = ?`).get(bill.transportId) as any)
+    : null;
+  const txn = db.prepare(`SELECT parcel FROM transactions WHERE id = ?`).get(bill.transactionId) as any;
+  const billItems = db.prepare(`SELECT * FROM billItems WHERE billId = ?`).all(bill.id) as any[];
+
+  // Attach item details to each billItem
+  for (const bi of billItems) {
+    const item = db.prepare(`SELECT name, hsnCode, unit FROM items WHERE id = ?`).get(bi.itemId) as any;
+    bi.name = item?.name || "Unknown";
+    bi.hsnCode = item?.hsnCode || "";
+    bi.unit = item?.unit || "Pcs.";
+  }
+
+  const totalAmount = (bill.subtotal || 0) + (bill.totalTax || 0) + (bill.roundOff || 0);
+
+  return {
+    ...bill,
+    buyerName: buyer?.companyName || "Unknown",
+    buyerGst: buyer?.gstNumber || null,
+    buyerAddress: buyer?.address || null,
+    buyerPhone: buyer?.phone || null,
+    buyerEmail: null,
+    transportName: transport?.name || "N/A",
+    totalAmount,
+    parcel: txn?.parcel || 1,
+    items: billItems,
+    reverseCharge: bill.reverseCharge === 1 || bill.reverseCharge === true ? "Yes" : "No",
+  };
 }
 
 export const billRouter = createRouter({
   getNextBillNumber: adminQuery.query(() => {
     return { nextBillNumber: generateNextBillNumber() };
   }),
+
   list: adminQuery
     .input(
       z
@@ -58,30 +83,69 @@ export const billRouter = createRouter({
         .optional(),
     )
     .query(async ({ input }) => {
-      let bills = findAll<any>("billDetails").map(b => ({ ...b, id: b.billId, totalAmount: b.transactionAmount, buyerName: b.buyerName || "Unknown" }));
+      // Use the billDetails view which already joins bill+transaction+buyer+transport
+      let rows = db.prepare(`SELECT * FROM billDetails ORDER BY billId DESC`).all() as any[];
 
       if (input?.search) {
         const searchLower = input.search.toLowerCase();
-        bills = bills.filter(
-          (b) =>
-            b.billNumber.toLowerCase().includes(searchLower) ||
-            b.buyerName.toLowerCase().includes(searchLower) ||
-            (b.buyerGst && b.buyerGst.toLowerCase().includes(searchLower)),
+        rows = rows.filter(
+          (r) =>
+            r.billNumber.toLowerCase().includes(searchLower) ||
+            (r.buyerName && r.buyerName.toLowerCase().includes(searchLower)) ||
+            (r.buyerGst && r.buyerGst.toLowerCase().includes(searchLower)),
         );
       }
+
+      // Enrich each bill with items, totalAmount, parcel
+      const bills = rows.map((row) => {
+        const billItems = db.prepare(`SELECT * FROM billItems WHERE billId = ?`).all(row.billId) as any[];
+        for (const bi of billItems) {
+          const item = db.prepare(`SELECT name, hsnCode, unit FROM items WHERE id = ?`).get(bi.itemId) as any;
+          bi.name = item?.name || "Unknown";
+          bi.hsnCode = item?.hsnCode || "";
+          bi.unit = item?.unit || "Pcs.";
+        }
+        const txn = db.prepare(`SELECT parcel FROM transactions WHERE id = ?`).get(row.transactionId) as any;
+        const totalAmount = (row.subtotal || 0) + (row.totalTax || 0) + (row.roundOff || 0);
+        return {
+          id: row.billId,
+          billNumber: row.billNumber,
+          billDate: row.billDate,
+          dueDate: row.dueDate,
+          placeOfSupply: row.placeOfSupply,
+          reverseCharge: row.reverseCharge ? "Yes" : "No",
+          transportId: row.transportId,
+          transportName: row.transportName,
+          subtotal: row.subtotal,
+          discountAmount: row.discountAmount,
+          cgstAmount: row.cgstAmount,
+          sgstAmount: row.sgstAmount,
+          igstAmount: row.igstAmount,
+          totalTax: row.totalTax,
+          roundOff: row.roundOff,
+          buyerId: row.buyerId,
+          buyerName: row.buyerName,
+          buyerGst: row.buyerGst,
+          buyerAddress: row.buyerAddress,
+          buyerPhone: row.buyerPhone,
+          totalAmount,
+          parcel: txn?.parcel || 1,
+          items: billItems,
+          createdAt: row.createdAt || row.billDate,
+          updatedAt: row.updatedAt || row.billDate,
+        };
+      });
 
       if (input?.sortBy) {
         const key = input.sortBy as any;
         bills.sort((a, b) => {
           let valA = a[key];
           let valB = b[key];
-
           if (key === "totalAmount" || key === "subtotal" || key === "id") {
             const numA = parseFloat(String(valA || 0));
             const numB = parseFloat(String(valB || 0));
             return input.sortOrder === "desc" ? numB - numA : numA - numB;
           }
-
           const strA = String(valA || "");
           const strB = String(valB || "");
           if (input.sortOrder === "desc") {
@@ -89,15 +153,9 @@ export const billRouter = createRouter({
           }
           return strA.localeCompare(strB, undefined, { numeric: true });
         });
-      } else {
-        // Default sort by id desc
-        bills.sort((a, b) => b.id - a.id);
       }
 
-      return {
-        bills,
-        total: bills.length,
-      };
+      return { bills, total: bills.length };
     }),
 
   create: adminQuery
@@ -123,66 +181,38 @@ export const billRouter = createRouter({
     )
     .mutation(async ({ input }) => {
       const now = new Date().toISOString();
-
-      // Retrieve buyer
       const buyer = findById<Buyer>("buyers", input.buyerId);
       if (!buyer) throw new Error("Buyer not found");
 
       // Resolve Transport
-      let transportId =
-        input.transportId !== undefined ? input.transportId : null;
-      let transportName = "N/A";
-
-      if (transportId === null) {
-        // Try fallback to buyer default transport
-        if (buyer.defaultTransportId) {
-          transportId = buyer.defaultTransportId;
-          transportName = buyer.defaultTransportName || "N/A";
-        }
-      } else {
-        const tr = findById<any>("transports", transportId);
-        if (tr) {
-          transportName = tr.name;
-        } else {
-          transportId = null;
-        }
+      let transportId = input.transportId !== undefined ? input.transportId : null;
+      if (transportId === null && buyer.defaultTransportId) {
+        transportId = buyer.defaultTransportId;
       }
 
       // Retrieve company for tax determination
       const companies = findAll<Company>("companies");
-      const company = companies[0] || {
-        companyName: "Alpha Wholesale",
-        address: "",
-        phone: "",
-        email: "",
-        gstNumber: "",
-        state: "Uttar Pradesh",
-        stateCode: "09",
-      };
+      const company = companies[0] || { state: "Uttar Pradesh" };
 
-      // Compile items with prices & calculations
+      const companyState = company?.state || "Uttar Pradesh";
+      const isInterState = companyState.toLowerCase() !== input.placeOfSupply.toLowerCase();
+
       let subtotal = 0;
       let totalTax = 0;
       let totalDiscount = 0;
       let cgstTotal = 0;
       let sgstTotal = 0;
       let igstTotal = 0;
+      const lineItems: any[] = [];
 
-      const companyState = company?.state || "Uttar Pradesh";
-      const isInterState =
-        companyState.toLowerCase() !== input.placeOfSupply.toLowerCase();
-
-      const compiledItems: BillItem[] = input.items.map((entry) => {
+      for (const entry of input.items) {
         const catalogItem = findById<any>("items", entry.itemId);
         if (!catalogItem) throw new Error(`Item ID ${entry.itemId} not found`);
 
-        const price =
-          entry.listPrice !== undefined
-            ? entry.listPrice
-            : parseFloat(catalogItem.listPrice);
+        const price = entry.listPrice !== undefined ? entry.listPrice : Number(catalogItem.listPrice);
         const qty = entry.qty;
         const discPercent = entry.discountPercent;
-        const taxPercent = parseFloat(catalogItem.taxPercent);
+        const taxPercent = Number(catalogItem.taxPercent);
 
         const grossAmount = price * qty;
         const discountAmount = grossAmount * (discPercent / 100);
@@ -201,85 +231,84 @@ export const billRouter = createRouter({
           sgstTotal += taxAmount / 2;
         }
 
-        return {
+        lineItems.push({
           itemId: entry.itemId,
-          name: catalogItem.name,
-          hsnCode: catalogItem.hsnCode,
           qty,
-          unit: catalogItem.unit,
-          listPrice: price.toFixed(2),
-          discountPercent: discPercent.toFixed(2),
-          taxPercent: catalogItem.taxPercent,
-          amount: finalAmount.toFixed(2),
-        };
-      });
+          listPrice: price,
+          discountPercent: discPercent,
+          taxPercent,
+          amount: finalAmount,
+        });
+      }
 
       const calculatedSubtotal = subtotal - totalDiscount;
       const calculatedTotalBeforeRound = calculatedSubtotal + totalTax;
 
-      // Auto-round off if roundOff is 0 or auto calculated
       let finalRoundOff = input.roundOff;
       if (finalRoundOff === 0) {
         const roundedTotal = Math.round(calculatedTotalBeforeRound);
         finalRoundOff = roundedTotal - calculatedTotalBeforeRound;
       }
       const totalAmount = calculatedTotalBeforeRound + finalRoundOff;
+      const totalQty = lineItems.reduce((sum, item) => sum + item.qty, 0);
 
       const billNumber = generateNextBillNumber();
 
-      const result = insert<Bill>("bills", {
-        billNumber,
-        billDate: input.billDate,
-        dueDate: input.dueDate,
-        buyerId: input.buyerId,
-        buyerName: buyer.companyName,
-        buyerGst: buyer.gstNumber,
-        buyerAddress: buyer.address,
-        buyerPhone: buyer.phone,
-        buyerEmail: buyer.phone ? `${buyer.phone}@gmail.com` : null, // Fallback placeholder
-        placeOfSupply: input.placeOfSupply,
-        reverseCharge: input.reverseCharge,
-        items: compiledItems,
-        cgstAmount: cgstTotal.toFixed(2),
-        sgstAmount: sgstTotal.toFixed(2),
-        igstAmount: igstTotal.toFixed(2),
-        totalTax: totalTax.toFixed(2),
-        subtotal: subtotal.toFixed(2),
-        discountAmount: totalDiscount.toFixed(2),
-        roundOff: finalRoundOff.toFixed(2),
-        totalAmount: totalAmount.toFixed(2),
-        transportId,
-        transportName,
-        parcel: input.parcel,
-        createdAt: now,
-        updatedAt: now,
+      // Use a transaction to create transaction + bill + billItems atomically
+      const createBillTx = db.transaction(() => {
+        const txnInfo = db
+          .prepare(
+            `INSERT INTO transactions (buyerId, bookType, transactionType, transactionDate, dueDate, amount, totalQuantity, checkNumber, includeInReporting, parcel, deleted)
+             VALUES (?, 'CC', 'sale', ?, ?, ?, ?, ?, 1, ?, 0)`,
+          )
+          .run(
+            input.buyerId,
+            input.billDate,
+            input.dueDate,
+            totalAmount,
+            totalQty,
+            `INV-${billNumber}`,
+            input.parcel,
+          );
+        const txnId = txnInfo.lastInsertRowid as number;
+
+        const billInfo = db
+          .prepare(
+            `INSERT INTO bills (transactionId, billNumber, billDate, dueDate, placeOfSupply, reverseCharge, transportId, subtotal, discountAmount, cgstAmount, sgstAmount, igstAmount, totalTax, roundOff)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            txnId,
+            billNumber,
+            input.billDate,
+            input.dueDate,
+            input.placeOfSupply,
+            input.reverseCharge === "Yes" ? 1 : 0,
+            transportId,
+            calculatedSubtotal,
+            totalDiscount,
+            cgstTotal,
+            sgstTotal,
+            igstTotal,
+            totalTax,
+            finalRoundOff,
+          );
+        const billId = billInfo.lastInsertRowid as number;
+
+        const billItemStmt = db.prepare(
+          `INSERT INTO billItems (billId, itemId, qty, listPrice, discountPercent, taxPercent, amount) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const line of lineItems) {
+          billItemStmt.run(billId, line.itemId, line.qty, line.listPrice, line.discountPercent, line.taxPercent, line.amount);
+        }
+
+        return { txnId, billId };
       });
 
-      // Synchronize transaction
-      const totalQty = compiledItems.reduce((sum, item) => sum + item.qty, 0);
-      insert<any>("transactions", {
-        buyerId: input.buyerId,
-        bookType: "CC",
-        transactionDate: input.billDate,
-        dueDate: input.dueDate,
-        amount: totalAmount.toFixed(2),
-        totalQuantity: totalQty,
-        checkNumber: `INV-${billNumber}`,
-        transactionType: "sale",
-        includeInReporting: true,
-        billId: result.id,
-        deleted: false,
-        deletedReason: null,
-        deletedAt: null,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const { billId } = createBillTx();
+      const result = findById<Bill>("bills", billId);
 
-      return {
-        id: result.id,
-        bill: result,
-        message: "Bill created successfully",
-      };
+      return { id: billId, bill: enrichBill(result), message: "Bill created successfully" };
     }),
 
   update: adminQuery
@@ -310,91 +339,45 @@ export const billRouter = createRouter({
       const existingBill = findById<Bill>("bills", input.id);
       if (!existingBill) throw new Error("Bill not found");
 
-      const updateValues: Partial<Bill> = {};
+      // Get associated transaction
+      const txn = db.prepare(`SELECT * FROM transactions WHERE id = ?`).get(existingBill.transactionId) as any;
+      if (!txn) throw new Error("Associated transaction not found");
 
-      let buyerId =
-        input.buyerId !== undefined ? input.buyerId : existingBill.buyerId;
-      let billDate =
-        input.billDate !== undefined ? input.billDate : existingBill.billDate;
-      let dueDate =
-        input.dueDate !== undefined ? input.dueDate : existingBill.dueDate;
-      let placeOfSupply =
-        input.placeOfSupply !== undefined
-          ? input.placeOfSupply
-          : existingBill.placeOfSupply;
-      let reverseCharge =
-        input.reverseCharge !== undefined
-          ? input.reverseCharge
-          : existingBill.reverseCharge;
+      let buyerId = input.buyerId !== undefined ? input.buyerId : txn.buyerId;
+      let billDate = input.billDate !== undefined ? input.billDate : existingBill.billDate;
+      let dueDate = input.dueDate !== undefined ? input.dueDate : existingBill.dueDate;
+      let placeOfSupply = input.placeOfSupply !== undefined ? input.placeOfSupply : existingBill.placeOfSupply;
+      let reverseChargeVal =
+        input.reverseCharge !== undefined ? input.reverseCharge : existingBill.reverseCharge;
 
-      const buyer = findById<Buyer>("buyers", buyerId);
-      if (!buyer) throw new Error("Buyer not found");
-
-      updateValues.buyerId = buyerId;
-      updateValues.buyerName = buyer.companyName;
-      updateValues.buyerGst = buyer.gstNumber;
-      updateValues.buyerAddress = buyer.address;
-      updateValues.buyerPhone = buyer.phone;
-      updateValues.billDate = billDate;
-      updateValues.dueDate = dueDate;
-      updateValues.placeOfSupply = placeOfSupply;
-      updateValues.reverseCharge = reverseCharge;
-
-      // Handle Transport Update
-      if (input.transportId !== undefined) {
-        if (input.transportId === null) {
-          updateValues.transportId = null;
-          updateValues.transportName = "N/A";
-        } else {
-          const tr = findById<any>("transports", input.transportId);
-          if (tr) {
-            updateValues.transportId = input.transportId;
-            updateValues.transportName = tr.name;
-          } else {
-            updateValues.transportId = null;
-            updateValues.transportName = "N/A";
-          }
-        }
+      let transportId = input.transportId !== undefined ? input.transportId : existingBill.transportId;
+      if (input.transportId === undefined && existingBill.transportId === null) {
+        const buyer = findById<Buyer>("buyers", buyerId);
+        if (buyer?.defaultTransportId) transportId = buyer.defaultTransportId;
       }
 
-      if (input.parcel !== undefined) {
-        updateValues.parcel = input.parcel;
-      }
+      // Recalculate if items changed
+      let subtotal = 0, totalTax = 0, totalDiscount = 0;
+      let cgstTotal = 0, sgstTotal = 0, igstTotal = 0;
+      let totalAmount: number;
+      let lineItems: any[] | null = null;
+      let totalQty = 0;
 
       if (input.items !== undefined) {
-        // Retrieve company
         const companies = findAll<Company>("companies");
-        const company = companies[0] || {
-          companyName: "Alpha Wholesale",
-          address: "",
-          phone: "",
-          email: "",
-          gstNumber: "",
-        };
-
-        let subtotal = 0;
-        let totalTax = 0;
-        let totalDiscount = 0;
-        let cgstTotal = 0;
-        let sgstTotal = 0;
-        let igstTotal = 0;
-
+        const company = companies[0] || { state: "Uttar Pradesh" };
         const companyState = company?.state || "Uttar Pradesh";
-        const isInterState =
-          companyState.toLowerCase() !== placeOfSupply.toLowerCase();
+        const isInterState = companyState.toLowerCase() !== (placeOfSupply || "").toLowerCase();
 
-        const compiledItems: BillItem[] = input.items.map((entry) => {
+        lineItems = [];
+        for (const entry of input.items) {
           const catalogItem = findById<any>("items", entry.itemId);
-          if (!catalogItem)
-            throw new Error(`Item ID ${entry.itemId} not found`);
+          if (!catalogItem) throw new Error(`Item ID ${entry.itemId} not found`);
 
-          const price =
-            entry.listPrice !== undefined
-              ? entry.listPrice
-              : parseFloat(catalogItem.listPrice);
+          const price = entry.listPrice !== undefined ? entry.listPrice : Number(catalogItem.listPrice);
           const qty = entry.qty;
           const discPercent = entry.discountPercent;
-          const taxPercent = parseFloat(catalogItem.taxPercent);
+          const taxPercent = Number(catalogItem.taxPercent);
 
           const grossAmount = price * qty;
           const discountAmount = grossAmount * (discPercent / 100);
@@ -405,150 +388,94 @@ export const billRouter = createRouter({
           subtotal += grossAmount;
           totalDiscount += discountAmount;
           totalTax += taxAmount;
+          totalQty += qty;
 
-          if (isInterState) {
-            igstTotal += taxAmount;
-          } else {
-            cgstTotal += taxAmount / 2;
-            sgstTotal += taxAmount / 2;
-          }
+          if (isInterState) { igstTotal += taxAmount; }
+          else { cgstTotal += taxAmount / 2; sgstTotal += taxAmount / 2; }
 
-          return {
-            itemId: entry.itemId,
-            name: catalogItem.name,
-            hsnCode: catalogItem.hsnCode,
-            qty,
-            unit: catalogItem.unit,
-            listPrice: price.toFixed(2),
-            discountPercent: discPercent.toFixed(2),
-            taxPercent: catalogItem.taxPercent,
-            amount: finalAmount.toFixed(2),
-          };
-        });
+          lineItems.push({ itemId: entry.itemId, qty, listPrice: price, discountPercent: discPercent, taxPercent, amount: finalAmount });
+        }
+      } else {
+        subtotal = Number(existingBill.subtotal);
+        totalDiscount = Number(existingBill.discountAmount);
+        totalTax = Number(existingBill.totalTax);
+        cgstTotal = Number(existingBill.cgstAmount);
+        sgstTotal = Number(existingBill.sgstAmount);
+        igstTotal = Number(existingBill.igstAmount);
+        // Get totalQty from existing billItems
+        const existingItems = db.prepare(`SELECT qty FROM billItems WHERE billId = ?`).all(existingBill.id) as any[];
+        totalQty = existingItems.reduce((s, i) => s + (i.qty || 0), 0);
+      }
 
-        const calculatedSubtotal = subtotal - totalDiscount;
-        const calculatedTotalBeforeRound = calculatedSubtotal + totalTax;
+      const calculatedSubtotal = subtotal - totalDiscount;
+      const calculatedTotalBeforeRound = calculatedSubtotal + totalTax;
 
-        let finalRoundOff =
-          input.roundOff !== undefined
-            ? input.roundOff
-            : parseFloat(existingBill.roundOff);
-        if (input.roundOff === undefined) {
-          const roundedTotal = Math.round(calculatedTotalBeforeRound);
-          finalRoundOff = roundedTotal - calculatedTotalBeforeRound;
+      let finalRoundOff: number;
+      if (input.roundOff !== undefined) {
+        finalRoundOff = input.roundOff;
+      } else {
+        const roundedTotal = Math.round(calculatedTotalBeforeRound);
+        finalRoundOff = roundedTotal - calculatedTotalBeforeRound;
+      }
+      totalAmount = calculatedTotalBeforeRound + finalRoundOff;
+
+      const updateBillTx = db.transaction(() => {
+        // Update bill
+        db.prepare(
+          `UPDATE bills SET billDate=?, dueDate=?, placeOfSupply=?, reverseCharge=?, transportId=?, subtotal=?, discountAmount=?, cgstAmount=?, sgstAmount=?, igstAmount=?, totalTax=?, roundOff=?, updatedAt=datetime('now')
+           WHERE id=?`
+        ).run(billDate, dueDate, placeOfSupply, reverseChargeVal === "Yes" ? 1 : 0, transportId, subtotal, totalDiscount, cgstTotal, sgstTotal, igstTotal, totalTax, finalRoundOff, input.id);
+
+        // Update associated transaction
+        db.prepare(
+          `UPDATE transactions SET buyerId=?, transactionDate=?, dueDate=?, amount=?, totalQuantity=?, updatedAt=datetime('now')
+           WHERE id=?`
+        ).run(buyerId, billDate, dueDate, totalAmount, totalQty, existingBill.transactionId);
+
+        // Update parcel on transaction if provided
+        if (input.parcel !== undefined) {
+          db.prepare(`UPDATE transactions SET parcel=? WHERE id=?`).run(input.parcel, existingBill.transactionId);
         }
 
-        const totalAmount = calculatedTotalBeforeRound + finalRoundOff;
+        // Replace billItems if items changed
+        if (lineItems !== null) {
+          db.prepare(`DELETE FROM billItems WHERE billId=?`).run(input.id);
+          const stmt = db.prepare(`INSERT INTO billItems (billId, itemId, qty, listPrice, discountPercent, taxPercent, amount) VALUES (?, ?, ?, ?, ?, ?, ?)`);
+          for (const line of lineItems) {
+            stmt.run(input.id, line.itemId, line.qty, line.listPrice, line.discountPercent, line.taxPercent, line.amount);
+          }
+        }
+      });
 
-        updateValues.items = compiledItems;
-        updateValues.cgstAmount = cgstTotal.toFixed(2);
-        updateValues.sgstAmount = sgstTotal.toFixed(2);
-        updateValues.igstAmount = igstTotal.toFixed(2);
-        updateValues.totalTax = totalTax.toFixed(2);
-        updateValues.subtotal = subtotal.toFixed(2);
-        updateValues.discountAmount = totalDiscount.toFixed(2);
-        updateValues.roundOff = finalRoundOff.toFixed(2);
-        updateValues.totalAmount = totalAmount.toFixed(2);
-      } else if (input.roundOff !== undefined) {
-        // Only roundOff changed, recalculate totalAmount
-        const subtotalVal =
-          parseFloat(existingBill.subtotal) -
-          parseFloat(existingBill.discountAmount);
-        const beforeRound = subtotalVal + parseFloat(existingBill.totalTax);
-        const totalVal = beforeRound + input.roundOff;
-
-        updateValues.roundOff = input.roundOff.toFixed(2);
-        updateValues.totalAmount = totalVal.toFixed(2);
-      }
-
-      updateValues.updatedAt = new Date().toISOString();
-
-      const result = update<Bill>("bills", input.id, updateValues);
-      if (!result) throw new Error("Bill not found");
-
-      // Synchronize associated transaction
-      const associatedTx = findOne<any>(
-        "transactions",
-        (t) => t.billId === existingBill.id && !t.deleted,
-      );
-      const totalQty = (updateValues.items || existingBill.items).reduce(
-        (sum, item) => sum + item.qty,
-        0,
-      );
-      const updatedAmt =
-        updateValues.totalAmount !== undefined
-          ? parseFloat(updateValues.totalAmount)
-          : parseFloat(existingBill.totalAmount);
-
-      if (associatedTx) {
-        update<any>("transactions", associatedTx.id, {
-          buyerId,
-          transactionDate: billDate,
-          dueDate,
-          amount: updatedAmt.toFixed(2),
-          totalQuantity: totalQty,
-          checkNumber: `INV-${existingBill.billNumber}`,
-          updatedAt: new Date().toISOString(),
-        });
-      } else {
-        // If not found, insert one
-        insert<any>("transactions", {
-          buyerId,
-          bookType: "CC",
-          transactionDate: billDate,
-          dueDate,
-          amount: updatedAmt.toFixed(2),
-          totalQuantity: totalQty,
-          checkNumber: `INV-${existingBill.billNumber}`,
-          transactionType: "sale",
-          includeInReporting: true,
-          billId: existingBill.id,
-          deleted: false,
-          deletedReason: null,
-          deletedAt: null,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
-
-      return {
-        id: input.id,
-        bill: result,
-        message: "Bill updated successfully",
-      };
+      updateBillTx();
+      const result = findById<Bill>("bills", input.id);
+      return { id: input.id, bill: enrichBill(result), message: "Bill updated successfully" };
     }),
 
   delete: adminQuery
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
-      const success = remove<Bill>("bills", input.id);
-      if (!success) throw new Error("Bill not found");
+      const bill = findById<Bill>("bills", input.id);
+      if (!bill) throw new Error("Bill not found");
 
-      // Soft delete synchronized transaction
-      const associatedTx = findOne<any>(
-        "transactions",
-        (t) => t.billId === input.id && !t.deleted,
-      );
-      if (associatedTx) {
-        update<any>("transactions", associatedTx.id, {
-          deleted: true,
-          deletedReason: "Bill Deleted",
-          deletedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-      }
+      const deleteTx = db.transaction(() => {
+        // Delete billItems first (cascade should handle this, but be explicit)
+        db.prepare(`DELETE FROM billItems WHERE billId=?`).run(input.id);
+        // Delete bill (cascade will delete transaction too)
+        db.prepare(`DELETE FROM bills WHERE id=?`).run(input.id);
+        // Soft-delete the transaction (in case cascade doesn't)
+        db.prepare(`UPDATE transactions SET deleted=1, deletedReason='Bill Deleted', deletedAt=datetime('now'), updatedAt=datetime('now') WHERE id=?`).run(bill.transactionId);
+      });
 
+      deleteTx();
       return { message: "Bill deleted successfully" };
     }),
 
   detail: adminQuery
     .input(z.object({ id: z.number() }))
     .query(async ({ input }) => {
-      const bill: any = findById<Bill>("bills", input.id);
-      if (bill) {
-        bill.items = findAll<any>("billItemDetails").filter((bi: any) => bi.billId === bill.id);
-      }
+      const bill = findById<Bill>("bills", input.id);
       if (!bill) throw new Error("Bill not found");
-      return bill;
+      return enrichBill(bill);
     }),
 });

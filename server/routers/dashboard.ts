@@ -21,7 +21,7 @@ export const dashboardRouter = createRouter({
 
       const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND bookType = '${input.bookType}'` : "";
 
-      const monthSql = `SELECT transactionType, SUM(CAST(amount AS REAL)) as totalAmount, SUM(totalQuantity) as totalQty FROM transactions WHERE deleted = 0 AND transactionDate >= ? AND transactionDate <= ? ${bookFilter} GROUP BY transactionType`;
+      const monthSql = `SELECT transactionType, SUM(amount) as totalAmount, SUM(totalQuantity) as totalQty FROM transactions WHERE deleted = 0 AND transactionDate >= ? AND transactionDate <= ? ${bookFilter} GROUP BY transactionType`;
       const monthRows = db.prepare(monthSql).all(startOfMonth, endOfMonth) as any[];
 
       let totalsales = 0;
@@ -40,7 +40,7 @@ export const dashboardRouter = createRouter({
       const piecesRow = db.prepare(piecesSql).get(startOfMonth, endOfMonth) as any;
       totalPieces = piecesRow?.totalPieces || 0;
 
-      const outstandingSql = `SELECT transactionType, SUM(CAST(amount AS REAL)) as totalAmount FROM transactions WHERE deleted = 0 ${bookFilter} GROUP BY transactionType`;
+      const outstandingSql = `SELECT transactionType, SUM(amount) as totalAmount FROM transactions WHERE deleted = 0 ${bookFilter} GROUP BY transactionType`;
       const outstandingRows = db.prepare(outstandingSql).all() as any[];
       
       let allsales = 0;
@@ -75,11 +75,11 @@ export const dashboardRouter = createRouter({
       
       const sql = `
         SELECT b.id as buyerId, b.companyName, 
-               SUM(CASE WHEN t.transactionType = 'sale' THEN CAST(t.amount AS REAL) ELSE 0 END) - 
-               SUM(CASE WHEN t.transactionType = 'payment' THEN CAST(t.amount AS REAL) ELSE 0 END) as outstanding
+               SUM(CASE WHEN t.transactionType = 'sale' THEN t.amount ELSE 0 END) - 
+               SUM(CASE WHEN t.transactionType = 'payment' THEN t.amount ELSE 0 END) as outstanding
         FROM buyers b
         JOIN transactions t ON b.id = t.buyerId
-        WHERE t.deleted = 0 ${bookFilter}
+        WHERE t.deleted = 0 AND b.id > 0 ${bookFilter}
         GROUP BY b.id, b.companyName
         HAVING outstanding > 0
         ORDER BY outstanding DESC
@@ -104,10 +104,10 @@ export const dashboardRouter = createRouter({
       const cutoffStr = cutoffDate.toISOString().split("T")[0];
 
       const sql = `
-        SELECT b.id as buyerId, b.companyName, SUM(CAST(t.amount AS REAL)) as totalPaid
+        SELECT b.id as buyerId, b.companyName, SUM(t.amount) as totalPaid
         FROM buyers b
         JOIN transactions t ON b.id = t.buyerId
-        WHERE t.deleted = 0 AND t.transactionType = 'payment' AND t.transactionDate >= ?
+        WHERE t.deleted = 0 AND t.transactionType = 'payment' AND t.transactionDate >= ? AND b.id > 0
         GROUP BY b.id, b.companyName
         ORDER BY totalPaid DESC
         LIMIT ?
@@ -130,7 +130,7 @@ export const dashboardRouter = createRouter({
         SELECT b.id as buyerId, b.companyName, SUM(t.totalQuantity) as totalQuantity
         FROM buyers b
         JOIN transactions t ON b.id = t.buyerId
-        WHERE t.deleted = 0 AND t.transactionType = 'sale' AND t.includeInReporting = 1
+        WHERE t.deleted = 0 AND t.transactionType = 'sale' AND t.includeInReporting = 1 AND b.id > 0
         GROUP BY b.id, b.companyName
         ORDER BY totalQuantity DESC
         LIMIT ?
@@ -155,8 +155,8 @@ export const dashboardRouter = createRouter({
 
       const sql = `
         SELECT strftime('%Y-%m', transactionDate) as monthStr, 
-               SUM(CASE WHEN transactionType = 'sale' THEN CAST(amount AS REAL) ELSE 0 END) as sales,
-               SUM(CASE WHEN transactionType = 'payment' THEN CAST(amount AS REAL) ELSE 0 END) as payments
+               SUM(CASE WHEN transactionType = 'sale' THEN amount ELSE 0 END) as sales,
+               SUM(CASE WHEN transactionType = 'payment' THEN amount ELSE 0 END) as payments
         FROM transactions
         WHERE deleted = 0 AND transactionDate >= ? ${bookFilter}
         GROUP BY monthStr
@@ -234,8 +234,8 @@ export const dashboardRouter = createRouter({
       const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND bookType = '${input.bookType}'` : "";
       const sql = `
         SELECT 
-          SUM(CASE WHEN transactionType = 'sale' THEN CAST(amount AS REAL) ELSE 0 END) as allTimesales,
-          SUM(CASE WHEN transactionType = 'payment' THEN CAST(amount AS REAL) ELSE 0 END) as allTimepayments
+          SUM(CASE WHEN transactionType = 'sale' THEN amount ELSE 0 END) as allTimesales,
+          SUM(CASE WHEN transactionType = 'payment' THEN amount ELSE 0 END) as allTimepayments
         FROM transactions
         WHERE deleted = 0 ${bookFilter}
       `;
@@ -258,9 +258,10 @@ export const dashboardRouter = createRouter({
     )
     .query(async ({ input }) => {
       const { view, bookType } = input;
+      // Parcels come from transactions.parcel (linked via bills)
       let bookFilter = "";
       if (bookType && bookType !== "ALL") {
-        bookFilter = `AND b.transactionId IN (SELECT id FROM transactions WHERE bookType = '${bookType}')`;
+        bookFilter = `AND t.bookType = '${bookType}'`;
       }
 
       const chartMap = new Map<string, number>();
@@ -270,7 +271,7 @@ export const dashboardRouter = createRouter({
         const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
         const startStr = start.toISOString().split("T")[0];
 
-        const sql = `SELECT billDate, SUM(COALESCE(parcel, 1)) as count FROM bills b WHERE billDate >= ? ${bookFilter} GROUP BY billDate`;
+        const sql = `SELECT t.transactionDate as billDate, SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter} GROUP BY t.transactionDate`;
         const rows = db.prepare(sql).all(startStr) as any[];
         
         for (let i = 29; i >= 0; i--) {
@@ -284,7 +285,7 @@ export const dashboardRouter = createRouter({
         const start = new Date(now.getTime() - 11 * 7 * 24 * 60 * 60 * 1000);
         const startStr = start.toISOString().split("T")[0];
 
-        const sql = `SELECT billDate, COALESCE(parcel, 1) as parcelCount FROM bills b WHERE billDate >= ? ${bookFilter}`;
+        const sql = `SELECT t.transactionDate as billDate, COALESCE(t.parcel, 1) as parcelCount FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter}`;
         const rows = db.prepare(sql).all(startStr) as any[];
 
         const weekLabels: string[] = [];
@@ -321,7 +322,7 @@ export const dashboardRouter = createRouter({
         const start = new Date(now.getFullYear(), now.getMonth() - 11, 1);
         const startStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-01`;
 
-        const sql = `SELECT strftime('%Y-%m', billDate) as mStr, SUM(COALESCE(parcel, 1)) as count FROM bills b WHERE billDate >= ? ${bookFilter} GROUP BY mStr`;
+        const sql = `SELECT strftime('%Y-%m', t.transactionDate) as mStr, SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter} GROUP BY mStr`;
         const rows = db.prepare(sql).all(startStr) as any[];
 
         for (let i = 11; i >= 0; i--) {
@@ -341,7 +342,7 @@ export const dashboardRouter = createRouter({
         const startYear = now.getFullYear() - 4;
         const startStr = `${startYear}-01-01`;
 
-        const sql = `SELECT strftime('%Y', billDate) as yStr, SUM(COALESCE(parcel, 1)) as count FROM bills b WHERE billDate >= ? ${bookFilter} GROUP BY yStr`;
+        const sql = `SELECT strftime('%Y', t.transactionDate) as yStr, SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter} GROUP BY yStr`;
         const rows = db.prepare(sql).all(startStr) as any[];
 
         for (let i = 4; i >= 0; i--) {
@@ -354,11 +355,11 @@ export const dashboardRouter = createRouter({
 
       const chartData = Array.from(chartMap.entries()).map(([label, value]) => ({ label, value }));
       
-      const totalSql = `SELECT SUM(COALESCE(parcel, 1)) as count FROM bills b WHERE 1=1 ${bookFilter}`;
+      const totalSql = `SELECT SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 ${bookFilter}`;
       const totalRow = db.prepare(totalSql).get() as any;
 
       return {
-        totalParcels: totalRow.count || 0,
+        totalParcels: totalRow?.count || 0,
         chartData,
       };
     }),

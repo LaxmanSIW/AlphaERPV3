@@ -15,6 +15,32 @@ if (companyCount === 0) {
   seedDatabase();
 }
 
+// ─── Seed system records AFTER demo seed (idempotent) ─────
+// These must come after seed because seed wipes all tables.
+db.exec(`
+PRAGMA foreign_keys = OFF;
+
+-- Dummy buyer for system records (id=0)
+INSERT OR IGNORE INTO buyers (id, companyName, contactPerson, phone, gstNumber, creditLimit, openingBalance, createdAt, updatedAt)
+VALUES (0, '__SYSTEM__', NULL, NULL, NULL, 0, 0, '2000-01-01 00:00:00', '2000-01-01 00:00:00');
+
+-- Dummy transaction for system records (id=0, deleted=1 so it never affects reporting)
+INSERT OR IGNORE INTO transactions (id, buyerId, bookType, transactionType, transactionDate, amount, includeInReporting, deleted, createdAt, updatedAt)
+VALUES (0, 0, 'CS', 'sale', '2000-01-01', 0, 0, 1, '2000-01-01 00:00:00', '2000-01-01 00:00:00');
+
+-- Dummy bill for system records (id=0)
+INSERT OR IGNORE INTO bills (id, transactionId, billNumber, billDate, subtotal, discountAmount, cgstAmount, sgstAmount, igstAmount, totalTax, roundOff, createdAt, updatedAt)
+VALUES (0, 0, 'SYS-DUMMY', '2000-01-01', 0, 0, 0, 0, 0, 0, 0, '2000-01-01 00:00:00', '2000-01-01 00:00:00');
+
+PRAGMA foreign_keys = ON;
+`);
+
+// Ensure default "Trousers" item exists (if seed didn't create it)
+db.exec(`
+INSERT OR IGNORE INTO items (name, hsnCode, listPrice, unit, taxPercent, createdAt, updatedAt)
+VALUES ('Trousers', '62034200', 0, 'Pcs.', 0, datetime('now'), datetime('now'))
+`);
+
 // Re-export all JSON DB operations
 export {
   findAll,
