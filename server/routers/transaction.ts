@@ -110,7 +110,7 @@ export const transactionRouter = createRouter({
         bookType: input.bookType,
         transactionDate: txDate,
         dueDate,
-        amount: input.amount.toFixed(2),
+        amount: input.amount,
         totalQuantity: input.totalQuantity,
         checkNumber: input.checkNumber || null,
         transactionType: input.transactionType,
@@ -121,6 +121,24 @@ export const transactionRouter = createRouter({
         createdAt: now,
         updatedAt: now,
       });
+
+      // Handle direct sale transactions by associating them with the dummy bill (0) and dummy item 'Trousers' (0)
+      if (input.transactionType === "sale") {
+        try {
+          insert("billItems", {
+            billId: 0, // Dummy bill ID
+            itemId: 0, // Dummy item 'Trousers' ID
+            qty: input.totalQuantity || 1,
+            listPrice: input.amount, // Set list price to the amount
+            discountPercent: 0,
+            taxPercent: 0,
+            amount: input.amount,
+            createdAt: now,
+          } as any);
+        } catch (err) {
+          console.error("Failed to insert dummy billItem:", err);
+        }
+      }
 
       return { id: result.id, message: "Transaction created successfully" };
     }),
@@ -149,7 +167,8 @@ export const transactionRouter = createRouter({
       }
 
       // Lock rules for bill-linked transactions
-      if (oldTransaction.billId) {
+      const linkedBill = findOne("bills", (b: any) => b.transactionId === oldTransaction.id);
+      if (linkedBill) {
         const attemptedKeys = Object.keys(updateData).filter(
           (k) => updateData[k as keyof typeof updateData] !== undefined && k !== "includeInReporting"
         );
@@ -163,7 +182,7 @@ export const transactionRouter = createRouter({
       if (updateData.bookType !== undefined) updateValues.bookType = updateData.bookType;
       if (updateData.transactionDate !== undefined) updateValues.transactionDate = updateData.transactionDate;
       if (updateData.dueDate !== undefined) updateValues.dueDate = updateData.dueDate || null;
-      if (updateData.amount !== undefined) updateValues.amount = updateData.amount.toFixed(2);
+      if (updateData.amount !== undefined) updateValues.amount = updateData.amount;
       if (updateData.totalQuantity !== undefined) updateValues.totalQuantity = updateData.totalQuantity;
       if (updateData.checkNumber !== undefined) updateValues.checkNumber = updateData.checkNumber || null;
       if (updateData.transactionType !== undefined) updateValues.transactionType = updateData.transactionType;
@@ -202,7 +221,8 @@ export const transactionRouter = createRouter({
       }
 
       // Check if transaction was created by a bill
-      if (oldTransaction.billId) {
+      const linkedBill = findOne("bills", (b: any) => b.transactionId === oldTransaction.id);
+      if (linkedBill) {
         throw new Error("This transaction was automatically created by a bill and cannot be deleted directly. It will be removed automatically if you delete or update the corresponding bill.");
       }
 

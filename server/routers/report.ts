@@ -365,82 +365,47 @@ export const reportRouter = createRouter({
       }).optional()
     )
     .query(async ({ input }) => {
-      const allBills = findAll<any>("bills") || [];
-      const allItems = findAll<any>("items") || [];
-
-      let filteredBills = allBills;
+      const { db } = await import("../db/engine");
+      
+      let dateFilter = "";
+      const params: string[] = [];
       if (input?.startDate) {
-        filteredBills = filteredBills.filter(b => b.billDate >= input.startDate!);
+        dateFilter += " AND t.transactionDate >= ?";
+        params.push(input.startDate);
       }
       if (input?.endDate) {
-        filteredBills = filteredBills.filter(b => b.billDate <= input.endDate!);
+        dateFilter += " AND t.transactionDate <= ?";
+        params.push(input.endDate);
       }
 
-      const perfMap = new Map<number, {
-        itemId: number;
-        name: string;
-        hsnCode: string;
-        totalQty: number;
-        totalsales: number;
-        totalDiscount: number;
-        totalTax: number;
-        totalRevenue: number;
-      }>();
+      const sql = `
+        SELECT 
+          i.id as itemId,
+          i.name as name, 
+          i.hsnCode, 
+          SUM(bi.qty) as totalQty, 
+          SUM(bi.listPrice * bi.qty) as totalsales, 
+          SUM((bi.listPrice * bi.qty) * (bi.discountPercent / 100)) as totalDiscount, 
+          SUM(((bi.listPrice * bi.qty) - (bi.listPrice * bi.qty) * (bi.discountPercent / 100)) * (bi.taxPercent / 100)) as totalTax, 
+          SUM(bi.amount) as totalRevenue 
+        FROM items i
+        LEFT JOIN billItems bi ON i.id = bi.itemId
+        LEFT JOIN bills b ON b.id = bi.billId
+        LEFT JOIN transactions t ON t.id = b.transactionId AND t.deleted = 0 AND t.includeInReporting = 1 ${dateFilter}
+        GROUP BY i.id, i.name, i.hsnCode
+      `;
+      
+      const rows = db.prepare(sql).all(...params) as any[];
 
-      for (const item of allItems) {
-        perfMap.set(item.id, {
-          itemId: item.id,
-          name: item.name,
-          hsnCode: item.hsnCode,
-          totalQty: 0,
-          totalsales: 0,
-          totalDiscount: 0,
-          totalTax: 0,
-          totalRevenue: 0,
-        });
-      }
-
-      for (const bill of filteredBills) {
-        for (const line of bill.items || []) {
-          let entry = perfMap.get(line.itemId);
-          if (!entry) {
-            entry = {
-              itemId: line.itemId,
-              name: line.name || "Unknown Item",
-              hsnCode: line.hsnCode || "N/A",
-              totalQty: 0,
-              totalsales: 0,
-              totalDiscount: 0,
-              totalTax: 0,
-              totalRevenue: 0,
-            };
-            perfMap.set(line.itemId, entry);
-          }
-
-          const qty = line.qty || 0;
-          const listPrice = parseFloat(line.listPrice) || 0;
-          const gross = listPrice * qty;
-          const discPercent = parseFloat(line.discountPercent) || 0;
-          const discAmt = gross * (discPercent / 100);
-          const taxable = gross - discAmt;
-          const taxPercent = parseFloat(line.taxPercent) || 0;
-          const taxAmt = taxable * (taxPercent / 100);
-          const finalAmt = parseFloat(line.amount) || (taxable + taxAmt);
-
-          entry.totalQty += qty;
-          entry.totalsales += gross;
-          entry.totalDiscount += discAmt;
-          entry.totalTax += taxAmt;
-          entry.totalRevenue += finalAmt;
-        }
-      }
-
-      const results = Array.from(perfMap.values()).map(r => ({
-        ...r,
-        totalsales: Math.round(r.totalsales * 100) / 100,
-        totalDiscount: Math.round(r.totalDiscount * 100) / 100,
-        totalTax: Math.round(r.totalTax * 100) / 100,
-        totalRevenue: Math.round(r.totalRevenue * 100) / 100,
+      const results = rows.map(r => ({
+        itemId: r.itemId,
+        name: r.name || "Unknown Item",
+        hsnCode: r.hsnCode || "N/A",
+        totalQty: r.totalQty || 0,
+        totalsales: Math.round((r.totalsales || 0) * 100) / 100,
+        totalDiscount: Math.round((r.totalDiscount || 0) * 100) / 100,
+        totalTax: Math.round((r.totalTax || 0) * 100) / 100,
+        totalRevenue: Math.round((r.totalRevenue || 0) * 100) / 100,
       }));
 
       return results.sort((a, b) => b.totalQty - a.totalQty);
@@ -498,7 +463,8 @@ export const reportRouter = createRouter({
         const sgst = parseFloat(bill.sgstAmount) || 0;
         const igst = parseFloat(bill.igstAmount) || 0;
         const tax = parseFloat(bill.totalTax) || 0;
-        const total = parseFloat(bill.totalAmount) || 0;
+        const roundOff = parseFloat(bill.roundOff) || 0;
+        const total = subtotal + tax + roundOff;
 
         existing.billCount += 1;
         existing.taxableAmount += taxable;
@@ -555,7 +521,7 @@ export const reportRouter = createRouter({
       for (const t of allTransports) {
         const tBills = filteredBills.filter(b => b.transportId === t.id);
         const totalShipments = tBills.length;
-        const totalGoodsValue = tBills.reduce((sum, b) => sum + (parseFloat(b.totalAmount) || 0), 0);
+        const totalGoodsValue = tBills.reduce((sum, b) => sum + ((parseFloat(b.subtotal) || 0) + (parseFloat(b.totalTax) || 0) + (parseFloat(b.roundOff) || 0)), 0);
         const totalTaxable = tBills.reduce((sum, b) => sum + ((parseFloat(b.subtotal) || 0) - (parseFloat(b.discountAmount) || 0)), 0);
         const totalParcels = tBills.reduce((sum, b) => sum + (b.parcel !== undefined ? (b.parcel ?? 1) : 1), 0);
 
@@ -573,7 +539,7 @@ export const reportRouter = createRouter({
 
       const unassignedBills = filteredBills.filter(b => !b.transportId);
       if (unassignedBills.length > 0) {
-        const totalGoodsValue = unassignedBills.reduce((sum, b) => sum + (parseFloat(b.totalAmount) || 0), 0);
+        const totalGoodsValue = unassignedBills.reduce((sum, b) => sum + ((parseFloat(b.subtotal) || 0) + (parseFloat(b.totalTax) || 0) + (parseFloat(b.roundOff) || 0)), 0);
         const totalTaxable = unassignedBills.reduce((sum, b) => sum + ((parseFloat(b.subtotal) || 0) - (parseFloat(b.discountAmount) || 0)), 0);
         const totalParcels = unassignedBills.reduce((sum, b) => sum + (b.parcel !== undefined ? (b.parcel ?? 1) : 1), 0);
         results.push({
@@ -599,93 +565,46 @@ export const reportRouter = createRouter({
       }).optional()
     )
     .query(async ({ input }) => {
-      const allBills = findAll<any>("bills") || [];
-      const allTxs = findAll<Transaction>("transactions") || [];
-
-      let filteredBills = allBills;
+      const { db } = await import("../db/engine");
+      
+      let dateFilter = "";
+      const params: string[] = [];
       if (input?.startDate) {
-        filteredBills = filteredBills.filter(b => b.billDate >= input.startDate!);
+        dateFilter += " AND t.transactionDate >= ?";
+        params.push(input.startDate);
       }
       if (input?.endDate) {
-        filteredBills = filteredBills.filter(b => b.billDate <= input.endDate!);
+        dateFilter += " AND t.transactionDate <= ?";
+        params.push(input.endDate);
       }
 
-      let csTxs = allTxs.filter(t => !t.deleted && t.transactionType === "sale" && t.bookType === "CS" && t.includeInReporting);
-      if (input?.startDate) {
-        csTxs = csTxs.filter(t => t.transactionDate >= input.startDate!);
-      }
-      if (input?.endDate) {
-        csTxs = csTxs.filter(t => t.transactionDate <= input.endDate!);
-      }
+      const sql = `
+        SELECT 
+          i.name as name, 
+          i.hsnCode, 
+          SUM(bi.qty) as totalQty, 
+          SUM(bi.listPrice * bi.qty) as totalsales, 
+          SUM((bi.listPrice * bi.qty) * (bi.discountPercent / 100)) as totalDiscount, 
+          SUM(((bi.listPrice * bi.qty) - (bi.listPrice * bi.qty) * (bi.discountPercent / 100)) * (bi.taxPercent / 100)) as totalTax, 
+          SUM(bi.amount) as totalRevenue 
+        FROM billItems bi
+        JOIN items i ON i.id = bi.itemId
+        JOIN bills b ON b.id = bi.billId
+        JOIN transactions t ON t.id = b.transactionId
+        WHERE t.deleted = 0 AND t.includeInReporting = 1 ${dateFilter}
+        GROUP BY i.id, i.name, i.hsnCode
+      `;
+      
+      const rows = db.prepare(sql).all(...params) as any[];
 
-      const movementMap = new Map<string, {
-        name: string;
-        hsnCode: string;
-        totalQty: number;
-        totalsales: number;
-        totalDiscount: number;
-        totalTax: number;
-        totalRevenue: number;
-      }>();
-
-      let csQty = 0;
-      let csRevenue = 0;
-      for (const tx of csTxs) {
-        csQty += tx.totalQuantity || 0;
-        csRevenue += parseFloat(tx.amount) || 0;
-      }
-
-      movementMap.set("CS-Trousers", {
-        name: "CS-Trousers",
-        hsnCode: "62034200",
-        totalQty: csQty,
-        totalsales: csRevenue,
-        totalDiscount: 0,
-        totalTax: 0,
-        totalRevenue: csRevenue,
-      });
-
-      for (const bill of filteredBills) {
-        for (const line of bill.items || []) {
-          const itemName = line.name || `Item ${line.itemId}`;
-          let entry = movementMap.get(itemName);
-          if (!entry) {
-            entry = {
-              name: itemName,
-              hsnCode: line.hsnCode || "N/A",
-              totalQty: 0,
-              totalsales: 0,
-              totalDiscount: 0,
-              totalTax: 0,
-              totalRevenue: 0,
-            };
-            movementMap.set(itemName, entry);
-          }
-
-          const qty = line.qty || 0;
-          const listPrice = parseFloat(line.listPrice) || 0;
-          const gross = listPrice * qty;
-          const discPercent = parseFloat(line.discountPercent) || 0;
-          const discAmt = gross * (discPercent / 100);
-          const taxable = gross - discAmt;
-          const taxPercent = parseFloat(line.taxPercent) || 0;
-          const taxAmt = taxable * (taxPercent / 100);
-          const finalAmt = parseFloat(line.amount) || (taxable + taxAmt);
-
-          entry.totalQty += qty;
-          entry.totalsales += gross;
-          entry.totalDiscount += discAmt;
-          entry.totalTax += taxAmt;
-          entry.totalRevenue += finalAmt;
-        }
-      }
-
-      const results = Array.from(movementMap.values()).map(r => ({
-        ...r,
-        totalsales: Math.round(r.totalsales * 100) / 100,
-        totalDiscount: Math.round(r.totalDiscount * 100) / 100,
-        totalTax: Math.round(r.totalTax * 100) / 100,
-        totalRevenue: Math.round(r.totalRevenue * 100) / 100,
+      const results = rows.map(r => ({
+        name: r.name || "N/A",
+        hsnCode: r.hsnCode || "N/A",
+        totalQty: r.totalQty || 0,
+        totalsales: Math.round((r.totalsales || 0) * 100) / 100,
+        totalDiscount: Math.round((r.totalDiscount || 0) * 100) / 100,
+        totalTax: Math.round((r.totalTax || 0) * 100) / 100,
+        totalRevenue: Math.round((r.totalRevenue || 0) * 100) / 100,
       }));
 
       return results.sort((a, b) => b.totalQty - a.totalQty);

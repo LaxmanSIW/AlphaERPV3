@@ -260,7 +260,7 @@ export const dashboardRouter = createRouter({
       const { view, bookType } = input;
       let bookFilter = "";
       if (bookType && bookType !== "ALL") {
-        bookFilter = `AND b.id IN (SELECT billId FROM transactions WHERE bookType = '${bookType}' AND billId IS NOT NULL)`;
+        bookFilter = `AND b.transactionId IN (SELECT id FROM transactions WHERE bookType = '${bookType}')`;
       }
 
       const chartMap = new Map<string, number>();

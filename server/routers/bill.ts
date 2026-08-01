@@ -58,7 +58,7 @@ export const billRouter = createRouter({
         .optional(),
     )
     .query(async ({ input }) => {
-      let bills = findAll<Bill>("bills");
+      let bills = findAll<any>("billDetails").map(b => ({ ...b, id: b.billId, totalAmount: b.transactionAmount, buyerName: b.buyerName || "Unknown" }));
 
       if (input?.search) {
         const searchLower = input.search.toLowerCase();
@@ -71,7 +71,7 @@ export const billRouter = createRouter({
       }
 
       if (input?.sortBy) {
-        const key = input.sortBy as keyof Bill;
+        const key = input.sortBy as any;
         bills.sort((a, b) => {
           let valA = a[key];
           let valB = b[key];
@@ -544,7 +544,10 @@ export const billRouter = createRouter({
   detail: adminQuery
     .input(z.object({ id: z.number() }))
     .query(async ({ input }) => {
-      const bill = findById<Bill>("bills", input.id);
+      const bill: any = findById<Bill>("bills", input.id);
+      if (bill) {
+        bill.items = findAll<any>("billItemDetails").filter((bi: any) => bi.billId === bill.id);
+      }
       if (!bill) throw new Error("Bill not found");
       return bill;
     }),

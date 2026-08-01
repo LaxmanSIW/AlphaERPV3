@@ -49,6 +49,13 @@ function clearAllData(): void {
 // Seed
 // ============================================================
 function seed(): void {
+  // --- DUMMY RECORDS FOR DIRECT SALES ---
+  // A dummy buyer (id=0) to attach the dummy transaction to
+  db.prepare(`INSERT OR IGNORE INTO buyers (id, companyName, creditLimit, openingBalance) VALUES (0, 'Dummy Buyer', 0, 0)`).run();
+  db.prepare(`INSERT OR IGNORE INTO items (id, categoryId, name, hsnCode, listPrice, unit, taxPercent) VALUES (0, NULL, 'Trousers', '', 0, 'Pcs.', 0)`).run();
+  db.prepare(`INSERT OR IGNORE INTO transactions (id, buyerId, bookType, transactionType, transactionDate, amount, totalQuantity, includeInReporting, deleted) VALUES (0, 0, 'CS', 'sale', '2000-01-01', 0, 0, 0, 1)`).run();
+  db.prepare(`INSERT OR IGNORE INTO bills (id, transactionId, billNumber, billDate, subtotal, discountAmount, cgstAmount, sgstAmount, igstAmount, totalTax, roundOff) VALUES (0, 0, 'DUMMY-0', '2000-01-01', 0, 0, 0, 0, 0, 0, 0)`).run();
+
   // ---------- companies (single row) ----------
   db.prepare(
     `INSERT INTO companies
