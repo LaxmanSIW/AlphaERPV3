@@ -158,7 +158,7 @@ export const buyerRouter = createRouter({
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const allTxs = findAll<Transaction>("transactions");
-      const txCount = allTxs.filter(t => t.buyerId === input.id).length;
+      const txCount = allTxs.filter(t => t.buyerId === input.id && !t.deleted).length;
 
       if (txCount > 0) {
         throw new Error("Cannot delete buyer with existing transactions");

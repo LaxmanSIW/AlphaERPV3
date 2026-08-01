@@ -464,7 +464,7 @@ export const billRouter = createRouter({
         // Delete bill (cascade will delete transaction too)
         db.prepare(`DELETE FROM bills WHERE id=?`).run(input.id);
         // Soft-delete the transaction (in case cascade doesn't)
-        db.prepare(`UPDATE transactions SET deleted=1, deletedReason='Bill Deleted', deletedAt=datetime('now'), updatedAt=datetime('now') WHERE id=?`).run(bill.transactionId);
+        db.prepare(`DELETE FROM transactions WHERE id=?`).run(bill.transactionId);
       });
 
       deleteTx();

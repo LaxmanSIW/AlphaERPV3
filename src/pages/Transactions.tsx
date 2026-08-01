@@ -30,6 +30,7 @@ interface TransactionFormData {
   amount: number;
   checkNumber: string;
   includeInReporting: boolean;
+  billNumber?: string;
 }
 
 const emptyForm: TransactionFormData = {
@@ -42,6 +43,7 @@ const emptyForm: TransactionFormData = {
   amount: 0,
   checkNumber: "",
   includeInReporting: true,
+  billNumber: undefined,
 };
 
 function SmartDateInput({
@@ -121,7 +123,7 @@ export default function Transactions() {
 
   const table = useTableState({
     data: (apiData?.items as any[]) || [],
-    searchFields: ["companyName", "checkNumber"],
+    searchFields: ["companyName", "checkNumber", "billNumber"],
     defaultSortKey: "transactionDate",
     defaultSortDirection: "desc",
   });
@@ -175,6 +177,18 @@ export default function Transactions() {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  // --- NEW DISABLE LOGIC ---
+  // Enable Check Number ONLY for: Payment + CC
+  const isCheckNumberDisabled = !(form.transactionType === "payment" && form.bookType === "CC");
+  
+  // Disable Include in Reporting for: Any Payment OR Sale + CC (Driven from Bill)
+  const isReportingDisabled = form.transactionType === "payment" || (form.transactionType === "sale" && form.bookType === "CC");
+  
+  // Determine the actual checkbox value to show (forced true for Sale+CC, forced false for Payment)
+  const reportingCheckboxValue = isReportingDisabled 
+    ? (form.transactionType === "sale" && form.bookType === "CC") 
+    : form.includeInReporting;
+
   const handleSave = useCallback(() => {
     if (!form.buyerId || form.amount <= 0) {
       toast({ title: "Validation Error", description: "Please fill in all required fields", variant: "destructive" });
@@ -182,7 +196,12 @@ export default function Transactions() {
     }
     const isPayment = form.transactionType === "payment";
     const qty = isPayment ? 0 : form.totalQuantity;
-    const includeRep = isPayment ? false : form.includeInReporting;
+    
+    // Clean payload based on disabled fields
+    const checkNum = isCheckNumberDisabled ? "" : form.checkNumber;
+    const includeRep = isReportingDisabled 
+      ? (form.transactionType === "sale" && form.bookType === "CC") // true if Sale+CC
+      : form.includeInReporting;
 
     if (editingId) {
       updateMutation.mutate({
@@ -193,7 +212,7 @@ export default function Transactions() {
         dueDate: form.dueDate || undefined,
         amount: form.amount,
         totalQuantity: qty,
-        checkNumber: form.checkNumber || undefined,
+        checkNumber: checkNum || undefined,
         transactionType: form.transactionType,
         includeInReporting: includeRep,
       });
@@ -205,12 +224,12 @@ export default function Transactions() {
         dueDate: form.dueDate || undefined,
         amount: form.amount,
         totalQuantity: qty,
-        checkNumber: form.checkNumber || undefined,
+        checkNumber: checkNum || undefined,
         transactionType: form.transactionType,
         includeInReporting: includeRep,
       });
     }
-  }, [form, editingId, createMutation, updateMutation, toast]);
+  }, [form, editingId, createMutation, updateMutation, toast, isCheckNumberDisabled, isReportingDisabled]);
 
   // Form keyboard shortcut (Ctrl+S)
   useEffect(() => {
@@ -237,6 +256,7 @@ export default function Transactions() {
       amount: parseFloat(tx.amount as string),
       checkNumber: tx.checkNumber || "",
       includeInReporting: tx.includeInReporting ?? true,
+      billNumber: tx.billNumber || undefined,
     });
     setModalOpen(true);
   };
@@ -250,6 +270,30 @@ export default function Transactions() {
   const formatCurrency = (amount: string | number) => {
     const val = typeof amount === "string" ? parseFloat(amount) : amount;
     return `₹ ${val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  // Helper to handle form state changes when buttons are clicked
+  const handleBookTypeChange = (bt: "CC" | "CS") => {
+    const checkDisabled = !(form.transactionType === "payment" && bt === "CC");
+    const repDisabled = form.transactionType === "payment" || (form.transactionType === "sale" && bt === "CC");
+    setForm({ 
+      ...form, 
+      bookType: bt,
+      checkNumber: checkDisabled ? "" : form.checkNumber,
+      includeInReporting: repDisabled ? (form.transactionType === "sale" ? true : false) : form.includeInReporting
+    });
+  };
+
+  const handleTxTypeChange = (tt: "sale" | "payment") => {
+    const checkDisabled = !(tt === "payment" && form.bookType === "CC");
+    const repDisabled = tt === "payment" || (tt === "sale" && form.bookType === "CC");
+    setForm({
+      ...form,
+      transactionType: tt,
+      totalQuantity: tt === "payment" ? 0 : form.totalQuantity,
+      checkNumber: checkDisabled ? "" : form.checkNumber,
+      includeInReporting: repDisabled ? (tt === "sale" ? true : false) : form.includeInReporting,
+    });
   };
 
   return (
@@ -294,7 +338,7 @@ export default function Transactions() {
         <div className="relative flex-1 min-w-[200px] max-w-[300px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#3d4f6f]" />
           <Input
-            placeholder="Search buyer name or check number..."
+            placeholder="Search buyer, check no, bill no..."
             value={table.search}
             onChange={(e) => table.setSearch(e.target.value)}
             className="pl-9 bg-white border-[#d9cfc0]"
@@ -333,7 +377,8 @@ export default function Transactions() {
                   <SortableHeader label="Due Date" sortKey="dueDate" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <SortableHeader label="Qty" sortKey="totalQuantity" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" className="w-20" />
                   <SortableHeader label="Amount" sortKey="amount" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Check / Invoice No." sortKey="checkNumber" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
+                  <SortableHeader label="Check No." sortKey="checkNumber" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
+                  <SortableHeader label="Bill No." sortKey="billNumber" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <th className="py-3 px-4 font-semibold text-center w-28">Actions</th>
                 </tr>
               </thead>
@@ -341,7 +386,7 @@ export default function Transactions() {
                 {isLoading ? (
                   Array.from({ length: 8 }).map((_, i) => (
                     <tr key={i} className="border-b border-[#f5f0e8]">
-                      {Array.from({ length: 10 }).map((_, j) => (
+                      {Array.from({ length: 11 }).map((_, j) => (
                         <td key={j} className="py-3 px-4">
                           <div className="h-4 bg-[#e8e0d4] rounded animate-pulse" />
                         </td>
@@ -350,7 +395,7 @@ export default function Transactions() {
                   ))
                 ) : table.filteredData.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="py-8 text-center text-sm text-[#3d4f6f]">
+                    <td colSpan={11} className="py-8 text-center text-sm text-[#3d4f6f]">
                       {table.search ? "No matching transactions found" : "No transactions found"}
                     </td>
                   </tr>
@@ -386,6 +431,11 @@ export default function Transactions() {
                         {tx.transactionType === "sale" ? "+" : "-"} {formatCurrency(tx.amount)}
                       </td>
                       <td className="py-3 px-4 text-sm text-[#3d4f6f] font-mono">{tx.checkNumber || "-"}</td>
+                      <td className="py-3 px-4 text-sm text-[#1e2a4a] font-mono font-semibold">
+                        {tx.billNumber ? (
+                           <span className="text-blue-600">{tx.billNumber}</span>
+                        ) : "-"}
+                      </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center justify-center gap-1">
                           <button onClick={() => openEdit(tx)} className="p-1.5 rounded hover:bg-[#f5f0e8] transition-colors" title="Edit">
@@ -439,17 +489,31 @@ export default function Transactions() {
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
           <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
             <DialogHeader>
-              <DialogTitle className="text-lg text-[#1e2a4a]">
+              <DialogTitle className="text-lg text-[#1e2a4a] flex items-center gap-2">
+                <FileText className="w-5 h-5 text-[#c4703f]" />
                 {editingId ? "Edit Transaction" : "New Transaction"}
               </DialogTitle>
             </DialogHeader>
             <div className="space-y-4 pt-4">
+              {form.billNumber && (
+                <div className="space-y-2">
+                  <Label className="text-[#1e2a4a]">Linked Bill Number</Label>
+                  <Input
+                    value={form.billNumber}
+                    readOnly
+                    className="bg-gray-100 border-[#d9cfc0] font-mono text-blue-600 font-semibold cursor-not-allowed"
+                  />
+                  <p className="text-xs text-gray-500">Transaction is linked to a bill. Only limited fields can be modified.</p>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <Label className="text-[#1e2a4a]">Buyer *</Label>
                 <select
                   value={form.buyerId}
                   onChange={(e) => setForm({ ...form, buyerId: Number(e.target.value) })}
                   className="w-full px-3 py-2 rounded-md border border-[#d9cfc0] bg-[#f5f0e8] text-sm focus:outline-none focus:ring-2 focus:ring-[#c4703f]/15"
+                  disabled={!!form.billNumber}
                 >
                   <option value={0}>Select buyer...</option>
                   {buyersList?.items?.map((b: any) => (
@@ -465,12 +529,14 @@ export default function Transactions() {
                     {(["CC", "CS"] as const).map((bt) => (
                       <button
                         key={bt}
-                        onClick={() => setForm({ ...form, bookType: bt })}
+                        type="button"
+                        onClick={() => handleBookTypeChange(bt)}
                         className={`flex-1 px-3 py-2 rounded-md text-sm font-medium transition-all ${
                           form.bookType === bt
                             ? "bg-[#c4703f] text-white"
                             : "bg-[#f5f0e8] border border-[#d9cfc0] text-[#3d4f6f] hover:bg-[#e8e0d4]"
                         }`}
+                        disabled={!!form.billNumber}
                       >
                         {bt}
                       </button>
@@ -483,20 +549,14 @@ export default function Transactions() {
                     {(["sale", "payment"] as const).map((tt) => (
                       <button
                         key={tt}
-                        onClick={() => {
-                          const isPayment = tt === "payment";
-                          setForm({
-                            ...form,
-                            transactionType: tt,
-                            totalQuantity: isPayment ? 0 : form.totalQuantity,
-                            includeInReporting: isPayment ? false : form.includeInReporting,
-                          });
-                        }}
+                        type="button"
+                        onClick={() => handleTxTypeChange(tt)}
                         className={`flex-1 px-3 py-2 rounded-md text-sm font-medium transition-all ${
                           form.transactionType === tt
                             ? tt === "sale" ? "bg-red-500 text-white" : "bg-green-500 text-white"
                             : "bg-[#f5f0e8] border border-[#d9cfc0] text-[#3d4f6f] hover:bg-[#e8e0d4]"
                         }`}
+                        disabled={!!form.billNumber}
                       >
                         {tt === "sale" ? "sale" : "Payment"}
                       </button>
@@ -548,12 +608,13 @@ export default function Transactions() {
               </div>
 
               <div className="space-y-2">
-                <Label className="text-[#1e2a4a]">Check Number</Label>
+                <Label className={`text-[#1e2a4a] ${isCheckNumberDisabled ? "opacity-50" : ""}`}>Check Number</Label>
                 <Input
-                  value={form.checkNumber}
+                  value={isCheckNumberDisabled ? "" : form.checkNumber}
                   onChange={(e) => setForm({ ...form, checkNumber: e.target.value })}
-                  placeholder="Optional (for CC transactions)"
-                  className="bg-[#f5f0e8] border-[#d9cfc0] font-mono"
+                  placeholder={isCheckNumberDisabled ? "Not applicable" : "Enter Check Number"}
+                  className="bg-[#f5f0e8] border-[#d9cfc0] font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={isCheckNumberDisabled}
                 />
               </div>
 
@@ -561,12 +622,12 @@ export default function Transactions() {
                 <input
                   type="checkbox"
                   id="includeInReporting"
-                  checked={form.transactionType === "payment" ? false : form.includeInReporting}
-                  disabled={form.transactionType === "payment"}
+                  checked={reportingCheckboxValue}
+                  disabled={isReportingDisabled}
                   onChange={(e) => setForm({ ...form, includeInReporting: e.target.checked })}
                   className="w-4 h-4 rounded border-[#d9cfc0] text-[#c4703f] focus:ring-[#c4703f] disabled:opacity-50 disabled:cursor-not-allowed"
                 />
-                <Label htmlFor="includeInReporting" className={`text-sm text-[#3d4f6f] cursor-pointer ${form.transactionType === "payment" ? "opacity-50 cursor-not-allowed" : ""}`}>
+                <Label htmlFor="includeInReporting" className={`text-sm text-[#3d4f6f] cursor-pointer ${isReportingDisabled ? "opacity-50 cursor-not-allowed" : ""}`}>
                   Include in reporting
                 </Label>
               </div>

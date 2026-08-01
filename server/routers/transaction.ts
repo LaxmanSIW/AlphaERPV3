@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, publicQuery } from "../middleware";
 import { db } from "../db/engine";
-import { findAll, findById, insert, update } from "../queries/connection";
+import { findAll, findById, insert, update, remove } from "../queries/connection";
 import type { Buyer, Transaction, AuditLog } from "../queries/connection";
 
 // Get the default "Trousers" item id and dummy bill id (0)
@@ -26,27 +26,18 @@ export const transactionRouter = createRouter({
       }).optional()
     )
     .query(async ({ input }) => {
-      const allBuyers = findAll<Buyer>("buyers");
-      let items = findAll<Transaction>("transactions")
-        .filter(t => !t.deleted)
-        .map(t => {
-          const buyer = allBuyers.find(b => b.id === t.buyerId);
-          return {
-            id: t.id,
-            buyerId: t.buyerId,
-            companyName: buyer?.companyName || "Unknown",
-            bookType: t.bookType,
-            transactionDate: t.transactionDate,
-            dueDate: t.dueDate,
-            amount: t.amount,
-            totalQuantity: t.totalQuantity,
-            checkNumber: t.checkNumber,
-            transactionType: t.transactionType,
-            includeInReporting: t.includeInReporting,
-            parcel: t.parcel,
-            createdAt: t.createdAt,
-          };
-        });
+      // Using raw SQL to join transactions with buyers and bills
+      let items = db.prepare(`
+        SELECT 
+          t.id, t.buyerId, b.companyName, t.bookType, t.transactionDate, t.dueDate, 
+          t.amount, t.totalQuantity, t.checkNumber, t.transactionType, 
+          t.includeInReporting, t.parcel, t.createdAt,
+          bl.billNumber as billNumber
+        FROM transactions t
+        LEFT JOIN buyers b ON t.buyerId = b.id
+        LEFT JOIN bills bl ON bl.transactionId = t.id
+        WHERE t.deleted = 0
+      `).all() as any[];
 
       // Apply filters
       if (input?.bookType && input.bookType !== "ALL") {
@@ -197,16 +188,7 @@ export const transactionRouter = createRouter({
 
       // Update corresponding billItem if it's a sale
       if (updateData.amount !== undefined || updateData.totalQuantity !== undefined) {
-        const { itemId, billId } = getDefaultItemAndBill();
-        const existingBI = db.prepare(
-          `SELECT id FROM billItems WHERE billId = ? AND itemId = ? AND id IN (
-            SELECT bi.id FROM billItems bi
-            WHERE bi.billId = 0 AND bi.itemId = (SELECT id FROM items WHERE name = 'Trousers' LIMIT 1)
-          ) LIMIT 1`
-        ).get(0, itemId) as any;
-        // We can't easily identify which billItem belongs to this transaction
-        // when using dummy bill id=0, so we skip billItem update for simplicity.
-        // The billItem is mainly for item movement reporting on initial insert.
+        // Note: we don't easily know which billItem belongs to this transaction when using dummy bill id=0
       }
 
       // Create audit log
@@ -243,11 +225,7 @@ export const transactionRouter = createRouter({
         throw new Error("This transaction was automatically created by a bill and cannot be deleted directly. It will be removed automatically if you delete or update the corresponding bill.");
       }
 
-      const result = update<Transaction>("transactions", input.id, {
-        deleted: true,
-        deletedReason: input.reason,
-        deletedAt: new Date().toISOString(),
-      });
+      const result = remove<Transaction>("transactions", input.id);
       if (!result) throw new Error("Transaction not found");
 
       // Create audit log
