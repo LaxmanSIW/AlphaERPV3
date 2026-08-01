@@ -1,3 +1,4 @@
+// items.tsx
 import { useState } from "react";
 import { Plus, Search, Pencil, Trash2, Tag } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +18,7 @@ interface ItemFormData {
   listPrice: number;
   unit: string;
   taxPercent: number;
+  categoryId: string | undefined;
 }
 
 const emptyForm: ItemFormData = {
@@ -25,6 +27,7 @@ const emptyForm: ItemFormData = {
   listPrice: 0,
   unit: "Pcs.",
   taxPercent: 5,
+  categoryId: undefined,
 };
 
 export default function Items() {
@@ -35,10 +38,12 @@ export default function Items() {
 
   const utils = trpc.useUtils();
   const { data, isLoading } = trpc.item.list.useQuery();
+  const { data: catData } = trpc.category.list.useQuery();
+  const categories = catData?.categories || [];
 
   const table = useTableState({
     data: data?.items || [],
-    searchFields: ["name", "hsnCode", "unit"],
+    searchFields: ["name", "hsnCode", "unit", "categoryName"],
     defaultSortKey: "name",
     defaultSortDirection: "asc",
   });
@@ -80,6 +85,7 @@ export default function Items() {
       listPrice: parseFloat(item.listPrice) || 0,
       unit: item.unit,
       taxPercent: parseFloat(item.taxPercent) || 0,
+      categoryId: item.categoryId ? String(item.categoryId) : undefined,
     });
     setModalOpen(true);
   };
@@ -90,19 +96,16 @@ export default function Items() {
       toast({ title: "Validation Error", description: "Item name is required", variant: "destructive" });
       return;
     }
-    if (!form.hsnCode.trim()) {
-      toast({ title: "Validation Error", description: "HSN Code is required", variant: "destructive" });
-      return;
-    }
-    if (form.listPrice < 0) {
-      toast({ title: "Validation Error", description: "List price cannot be negative", variant: "destructive" });
-      return;
-    }
+    
+    const payload = {
+      ...form,
+      categoryId: form.categoryId ? parseInt(form.categoryId) : null,
+    };
 
     if (editingId) {
-      updateMutation.mutate({ id: editingId, ...form });
+      updateMutation.mutate({ id: editingId, ...payload });
     } else {
-      createMutation.mutate(form);
+      createMutation.mutate(payload);
     }
   };
 
@@ -142,7 +145,7 @@ export default function Items() {
             <div className="relative w-full sm:max-w-xs">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
               <Input
-                placeholder="Search by name or HSN..."
+                placeholder="Search by name, HSN, or category..."
                 value={table.search}
                 onChange={(e) => table.setSearch(e.target.value)}
                 className="pl-9 bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
@@ -161,6 +164,13 @@ export default function Items() {
                   <SortableHeader
                     label="Item Name"
                     sortKey="name"
+                    currentSortKey={table.sortConfig?.key as string}
+                    sortDirection={table.sortConfig?.direction || null}
+                    onSort={table.handleSort}
+                  />
+                  <SortableHeader
+                    label="Category"
+                    sortKey="categoryName"
                     currentSortKey={table.sortConfig?.key as string}
                     sortDirection={table.sortConfig?.direction || null}
                     onSort={table.handleSort}
@@ -201,13 +211,13 @@ export default function Items() {
               <tbody className="divide-y divide-[#ebdcc5]/20 text-sm">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-8 text-gray-400">
+                    <td colSpan={7} className="text-center py-8 text-gray-400">
                       Loading items from database...
                     </td>
                   </tr>
                 ) : table.filteredData.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-8 text-gray-400">
+                    <td colSpan={7} className="text-center py-8 text-gray-400">
                       No items found matching search filters.
                     </td>
                   </tr>
@@ -215,6 +225,13 @@ export default function Items() {
                   table.filteredData.map((item: any) => (
                     <tr key={item.id} className="hover:bg-[#fbf9f5] transition-colors">
                       <td className="py-3.5 px-4 font-medium text-[#1e2a4a]">{item.name}</td>
+                      <td className="py-3.5 px-4 text-gray-600">
+                        {item.categoryName ? (
+                          <span className="px-2 py-0.5 text-xs rounded-full bg-[#e8e0d4] text-[#1e2a4a]">{item.categoryName}</span>
+                        ) : (
+                          <span className="text-gray-400 italic">Uncategorized</span>
+                        )}
+                      </td>
                       <td className="py-3.5 px-4 font-mono text-gray-600">{item.hsnCode}</td>
                       <td className="py-3.5 px-4 text-right font-semibold font-mono text-[#1e2a4a]">
                         ₹{parseFloat(item.listPrice).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -300,6 +317,26 @@ export default function Items() {
                 required
                 className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="category" className="text-[#1e2a4a]">Category</Label>
+              <Select
+                value={form.categoryId || "none"}
+                onValueChange={(val) => setForm({ ...form, categoryId: val === "none" ? undefined : val })}
+              >
+                <SelectTrigger className="bg-white border-[#dfd5c6]">
+                  <SelectValue placeholder="Select Category" />
+                </SelectTrigger>
+                <SelectContent className="bg-white">
+                  <SelectItem value="none">Uncategorized</SelectItem>
+                  {categories.map((cat: any) => (
+                    <SelectItem key={cat.id} value={String(cat.id)}>
+                      {cat.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="grid grid-cols-2 gap-4">

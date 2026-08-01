@@ -1,67 +1,96 @@
+// dashboard.ts
 import { z } from "zod";
 import { createRouter, publicQuery } from "../middleware";
 import { db } from "../db/engine";
+import { getMonthRange } from "../lib/utils";
 
 export const dashboardRouter = createRouter({
-  stats: publicQuery
+  // === All-Time Accounts Overview ===
+  allTimeStats: publicQuery
     .input(
       z.object({
         bookType: z.enum(["CC", "CS", "ALL"]).optional().default("ALL"),
-        month: z.string().optional(),
-        year: z.string().optional(),
+      }).optional()
+    )
+    .query(async ({ input }) => {
+      const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND bookType = '${input.bookType}'` : "";
+      
+      const sql = `
+        SELECT 
+          SUM(CASE WHEN transactionType = 'sale' THEN amount ELSE 0 END) as totalSaleAmount,
+          SUM(CASE WHEN transactionType = 'payment' THEN amount ELSE 0 END) as totalPaymentAmount,
+          SUM(CASE WHEN transactionType = 'sale' AND includeInReporting = 1 THEN totalQuantity ELSE 0 END) as totalPiecesSold,
+          SUM(CASE WHEN transactionType = 'sale' AND parcel IS NOT NULL AND parcel > 0 THEN parcel ELSE 0 END) as totalParcelsSent
+        FROM transactions
+        WHERE deleted = 0 ${bookFilter}
+      `;
+      const row = db.prepare(sql).get() as any;
+      
+      const totalSale = row?.totalSaleAmount || 0;
+      const totalPay = row?.totalPaymentAmount || 0;
+      
+      return {
+        totalSaleAmount: totalSale,
+        totalPaymentAmount: totalPay,
+        outstandingBalance: totalSale - totalPay,
+        totalPiecesSold: row?.totalPiecesSold || 0,
+        totalParcelsSent: row?.totalParcelsSent || 0,
+      };
+    }),
+
+  // === Current Period & Logistics Performance ===
+  currentPeriodStats: publicQuery
+    .input(
+      z.object({
+        bookType: z.enum(["CC", "CS", "ALL"]).optional().default("ALL"),
       }).optional()
     )
     .query(async ({ input }) => {
       const now = new Date();
-      const currentMonth = input?.month ? parseInt(input.month) : now.getMonth() + 1;
-      const currentYear = input?.year ? parseInt(input.year) : now.getFullYear();
-
-      const startOfMonth = `${currentYear}-${String(currentMonth).padStart(2, "0")}-01`;
-      const endOfMonth = `${currentYear}-${String(currentMonth).padStart(2, "0")}-31`;
+      const currentMonth = now.getMonth() + 1;
+      const currentYear = now.getFullYear();
+      
+      const { startStr: currStart, endStr: currEnd } = getMonthRange(currentYear, currentMonth);
+      
+      const lastMonthDate = new Date(currentYear, currentMonth - 2, 1);
+      const { startStr: lastStart, endStr: lastEnd } = getMonthRange(lastMonthDate.getFullYear(), lastMonthDate.getMonth() + 1);
 
       const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND bookType = '${input.bookType}'` : "";
 
-      const monthSql = `SELECT transactionType, SUM(amount) as totalAmount, SUM(totalQuantity) as totalQty FROM transactions WHERE deleted = 0 AND transactionDate >= ? AND transactionDate <= ? ${bookFilter} GROUP BY transactionType`;
-      const monthRows = db.prepare(monthSql).all(startOfMonth, endOfMonth) as any[];
-
-      let totalsales = 0;
-      let totalpayments = 0;
-      let totalPieces = 0;
-
-      for (const row of monthRows) {
-        if (row.transactionType === "sale") {
-          totalsales += row.totalAmount;
-        } else if (row.transactionType === "payment") {
-          totalpayments += row.totalAmount;
-        }
-      }
-
-      const piecesSql = `SELECT SUM(totalQuantity) as totalPieces FROM transactions WHERE deleted = 0 AND transactionType = 'sale' AND includeInReporting = 1 AND transactionDate >= ? AND transactionDate <= ? ${bookFilter}`;
-      const piecesRow = db.prepare(piecesSql).get(startOfMonth, endOfMonth) as any;
-      totalPieces = piecesRow?.totalPieces || 0;
-
-      const outstandingSql = `SELECT transactionType, SUM(amount) as totalAmount FROM transactions WHERE deleted = 0 ${bookFilter} GROUP BY transactionType`;
-      const outstandingRows = db.prepare(outstandingSql).all() as any[];
+      const baseSql = `
+        SELECT 
+          SUM(CASE WHEN transactionType = 'sale' THEN amount ELSE 0 END) as totalSales,
+          SUM(CASE WHEN transactionType = 'payment' THEN amount ELSE 0 END) as totalPayments,
+          SUM(CASE WHEN transactionType = 'sale' AND includeInReporting = 1 THEN totalQuantity ELSE 0 END) as totalPieces,
+          SUM(CASE WHEN transactionType = 'sale' AND parcel IS NOT NULL AND parcel > 0 THEN parcel ELSE 0 END) as totalParcels
+        FROM transactions
+        WHERE deleted = 0 AND transactionDate >= ? AND transactionDate <= ? ${bookFilter}
+      `;
       
-      let allsales = 0;
-      let allpayments = 0;
-      for (const row of outstandingRows) {
-        if (row.transactionType === "sale") {
-          allsales += row.totalAmount;
-        } else if (row.transactionType === "payment") {
-          allpayments += row.totalAmount;
-        }
-      }
+      const currRow = db.prepare(baseSql).get(currStart, currEnd) as any;
+      const lastRow = db.prepare(baseSql).get(lastStart, lastEnd) as any;
+
+      const calcTrend = (curr: number, last: number) => {
+        if (last === 0) return curr > 0 ? 100 : 0;
+        return parseFloat((((curr - last) / Math.abs(last)) * 100).toFixed(1));
+      };
 
       return {
-        totalsales,
-        totalpayments,
-        totalOutstanding: allsales - allpayments,
-        totalPieces,
+        totalSales: currRow?.totalSales || 0,
+        totalPayments: currRow?.totalPayments || 0,
+        totalPieces: currRow?.totalPieces || 0,
+        totalParcels: currRow?.totalParcels || 0,
+        trends: {
+          sales: calcTrend(currRow?.totalSales || 0, lastRow?.totalSales || 0),
+          payments: calcTrend(currRow?.totalPayments || 0, lastRow?.totalPayments || 0),
+          pieces: calcTrend(currRow?.totalPieces || 0, lastRow?.totalPieces || 0),
+          parcels: calcTrend(currRow?.totalParcels || 0, lastRow?.totalParcels || 0),
+        },
         periodLabel: `${new Date(currentYear, currentMonth - 1).toLocaleString("default", { month: "long" })} ${currentYear}`,
       };
     }),
 
+  // === Top 5 Debtors (All Time) ===
   topDebtors: publicQuery
     .input(
       z.object({
@@ -88,49 +117,47 @@ export const dashboardRouter = createRouter({
       return db.prepare(sql).all(limit) as any[];
     }),
 
+  // === Top 5 Paymasters (All Time) ===
   topPaymasters: publicQuery
     .input(
       z.object({
         limit: z.number().default(5),
-        days: z.number().default(30),
+        bookType: z.enum(["CC", "CS", "ALL"]).optional().default("ALL"),
       }).optional()
     )
     .query(async ({ input }) => {
       const limit = input?.limit || 5;
-      const days = input?.days || 30;
-
-      const cutoffDate = new Date();
-      cutoffDate.setDate(cutoffDate.getDate() - days);
-      const cutoffStr = cutoffDate.toISOString().split("T")[0];
+      const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND t.bookType = '${input.bookType}'` : "";
 
       const sql = `
         SELECT b.id as buyerId, b.companyName, SUM(t.amount) as totalPaid
         FROM buyers b
         JOIN transactions t ON b.id = t.buyerId
-        WHERE t.deleted = 0 AND t.transactionType = 'payment' AND t.transactionDate >= ? AND b.id > 0
+        WHERE t.deleted = 0 AND t.transactionType = 'payment' AND b.id > 0 ${bookFilter}
         GROUP BY b.id, b.companyName
         ORDER BY totalPaid DESC
         LIMIT ?
       `;
-      return db.prepare(sql).all(cutoffStr, limit) as any[];
+      return db.prepare(sql).all(limit) as any[];
     }),
 
+  // === Volume Leaders (All Time) ===
   topVolumeBuyers: publicQuery
     .input(
       z.object({
         limit: z.number().default(5),
-        month: z.string().optional(),
-        year: z.string().optional(),
+        bookType: z.enum(["CC", "CS", "ALL"]).optional().default("ALL"),
       }).optional()
     )
     .query(async ({ input }) => {
       const limit = input?.limit || 5;
+      const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND t.bookType = '${input.bookType}'` : "";
       
       const sql = `
         SELECT b.id as buyerId, b.companyName, SUM(t.totalQuantity) as totalQuantity
         FROM buyers b
         JOIN transactions t ON b.id = t.buyerId
-        WHERE t.deleted = 0 AND t.transactionType = 'sale' AND t.includeInReporting = 1 AND b.id > 0
+        WHERE t.deleted = 0 AND t.transactionType = 'sale' AND t.includeInReporting = 1 AND b.id > 0 ${bookFilter}
         GROUP BY b.id, b.companyName
         ORDER BY totalQuantity DESC
         LIMIT ?
@@ -138,6 +165,7 @@ export const dashboardRouter = createRouter({
       return db.prepare(sql).all(limit) as any[];
     }),
 
+  // === Monthly Trends (Sales vs Payments) ===
   monthlyTrends: publicQuery
     .input(
       z.object({
@@ -182,6 +210,7 @@ export const dashboardRouter = createRouter({
       return data;
     }),
 
+  // === Monthly Trouser Movement ===
   monthlyQuantity: publicQuery
     .input(
       z.object({
@@ -224,31 +253,7 @@ export const dashboardRouter = createRouter({
       return data;
     }),
 
-  allTimesales: publicQuery
-    .input(
-      z.object({
-        bookType: z.enum(["CC", "CS", "ALL"]).optional().default("ALL"),
-      }).optional()
-    )
-    .query(async ({ input }) => {
-      const bookFilter = input?.bookType && input.bookType !== "ALL" ? `AND bookType = '${input.bookType}'` : "";
-      const sql = `
-        SELECT 
-          SUM(CASE WHEN transactionType = 'sale' THEN amount ELSE 0 END) as allTimesales,
-          SUM(CASE WHEN transactionType = 'payment' THEN amount ELSE 0 END) as allTimepayments
-        FROM transactions
-        WHERE deleted = 0 ${bookFilter}
-      `;
-      const row = db.prepare(sql).get() as any;
-      
-      return {
-        totalsaleAmount: row.allTimesales || 0,
-        totalPaymentAmount: row.allTimepayments || 0,
-        outstanding: (row.allTimesales || 0) - (row.allTimepayments || 0),
-        bookType: input?.bookType || "ALL",
-      };
-    }),
-
+  // === Parcel Counts Analysis ===
   parcelStats: publicQuery
     .input(
       z.object({
@@ -258,10 +263,9 @@ export const dashboardRouter = createRouter({
     )
     .query(async ({ input }) => {
       const { view, bookType } = input;
-      // Parcels come from transactions.parcel (linked via bills)
       let bookFilter = "";
       if (bookType && bookType !== "ALL") {
-        bookFilter = `AND t.bookType = '${bookType}'`;
+        bookFilter = `AND bookType = '${bookType}'`;
       }
 
       const chartMap = new Map<string, number>();
@@ -271,21 +275,21 @@ export const dashboardRouter = createRouter({
         const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29);
         const startStr = start.toISOString().split("T")[0];
 
-        const sql = `SELECT t.transactionDate as billDate, SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter} GROUP BY t.transactionDate`;
+        const sql = `SELECT transactionDate, SUM(parcel) as count FROM transactions WHERE deleted = 0 AND parcel IS NOT NULL AND parcel > 0 AND transactionDate >= ? ${bookFilter} GROUP BY transactionDate`;
         const rows = db.prepare(sql).all(startStr) as any[];
         
         for (let i = 29; i >= 0; i--) {
           const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
           chartMap.set(d.toISOString().split("T")[0], 0);
         }
-        for (const r of rows) if (chartMap.has(r.billDate)) chartMap.set(r.billDate, r.count);
+        for (const r of rows) if (chartMap.has(r.transactionDate)) chartMap.set(r.transactionDate, r.count);
 
       } else if (view === "Week") {
         const now = new Date();
         const start = new Date(now.getTime() - 11 * 7 * 24 * 60 * 60 * 1000);
         const startStr = start.toISOString().split("T")[0];
 
-        const sql = `SELECT t.transactionDate as billDate, COALESCE(t.parcel, 1) as parcelCount FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter}`;
+        const sql = `SELECT transactionDate, parcel FROM transactions WHERE deleted = 0 AND parcel IS NOT NULL AND parcel > 0 AND transactionDate >= ? ${bookFilter}`;
         const rows = db.prepare(sql).all(startStr) as any[];
 
         const weekLabels: string[] = [];
@@ -300,7 +304,7 @@ export const dashboardRouter = createRouter({
         }
 
         for (const row of rows) {
-          const billTime = new Date(row.billDate).getTime();
+          const billTime = new Date(row.transactionDate).getTime();
           for (let i = 11; i >= 0; i--) {
             const d = new Date(now.getTime() - i * 7 * 24 * 60 * 60 * 1000);
             const startOfWeek = new Date(d);
@@ -312,7 +316,7 @@ export const dashboardRouter = createRouter({
 
             if (billTime >= startOfWeek.getTime() && billTime < endOfWeek.getTime()) {
               const label = weekLabels[11 - i];
-              chartMap.set(label, chartMap.get(label)! + row.parcelCount);
+              chartMap.set(label, chartMap.get(label)! + row.parcel);
               break;
             }
           }
@@ -322,7 +326,7 @@ export const dashboardRouter = createRouter({
         const start = new Date(now.getFullYear(), now.getMonth() - 11, 1);
         const startStr = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-01`;
 
-        const sql = `SELECT strftime('%Y-%m', t.transactionDate) as mStr, SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter} GROUP BY mStr`;
+        const sql = `SELECT strftime('%Y-%m', transactionDate) as mStr, SUM(parcel) as count FROM transactions WHERE deleted = 0 AND parcel IS NOT NULL AND parcel > 0 AND transactionDate >= ? ${bookFilter} GROUP BY mStr`;
         const rows = db.prepare(sql).all(startStr) as any[];
 
         for (let i = 11; i >= 0; i--) {
@@ -342,7 +346,7 @@ export const dashboardRouter = createRouter({
         const startYear = now.getFullYear() - 4;
         const startStr = `${startYear}-01-01`;
 
-        const sql = `SELECT strftime('%Y', t.transactionDate) as yStr, SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 AND t.transactionDate >= ? ${bookFilter} GROUP BY yStr`;
+        const sql = `SELECT strftime('%Y', transactionDate) as yStr, SUM(parcel) as count FROM transactions WHERE deleted = 0 AND parcel IS NOT NULL AND parcel > 0 AND transactionDate >= ? ${bookFilter} GROUP BY yStr`;
         const rows = db.prepare(sql).all(startStr) as any[];
 
         for (let i = 4; i >= 0; i--) {
@@ -355,7 +359,7 @@ export const dashboardRouter = createRouter({
 
       const chartData = Array.from(chartMap.entries()).map(([label, value]) => ({ label, value }));
       
-      const totalSql = `SELECT SUM(COALESCE(t.parcel, 1)) as count FROM transactions t JOIN bills b ON b.transactionId = t.id WHERE b.id > 0 ${bookFilter}`;
+      const totalSql = `SELECT SUM(parcel) as count FROM transactions WHERE deleted = 0 AND parcel IS NOT NULL AND parcel > 0 ${bookFilter}`;
       const totalRow = db.prepare(totalSql).get() as any;
 
       return {

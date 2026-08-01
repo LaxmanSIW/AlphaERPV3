@@ -9,6 +9,7 @@ import { settingsRouter } from "./routers/settings";
 import { itemRouter } from "./routers/item";
 import { billRouter } from "./routers/bill";
 import { transportRouter } from "./routers/transport";
+import {categoryRouter} from "./routers/categories";
 
 export const appRouter = createRouter({
   ping: publicQuery.query(() => ({ ok: true, ts: Date.now() })),
@@ -22,6 +23,7 @@ export const appRouter = createRouter({
   item: itemRouter,
   bill: billRouter,
   transport: transportRouter,
+  category: categoryRouter,
 });
 
 export type AppRouter = typeof appRouter;

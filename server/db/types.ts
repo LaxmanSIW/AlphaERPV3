@@ -60,20 +60,31 @@ export interface Buyer {
 export type InsertBuyer = Omit<Buyer, "id" | "createdAt" | "updatedAt">;
 
 // ─── Item Category ───────────────────────────────────────
+// ============================================================
+// Item Categories
+// ============================================================
+
 export interface ItemCategory {
   id: number;
   name: string;
-  createdAt: string;
+  createdAt: string; // Stored as TEXT in SQLite
 }
 
+// For creating a new category (omit auto-generated fields)
 export type InsertItemCategory = Omit<ItemCategory, "id" | "createdAt">;
 
-// ─── Item ────────────────────────────────────────────────
+// For updating a category (all fields optional except id)
+export type UpdateItemCategory = Partial<InsertItemCategory>;
+
+// ============================================================
+// Items
+// ============================================================
+
 export interface Item {
   id: number;
-  categoryId: number | null;
+  categoryId: number | null; // Linked to itemCategories.id
   name: string;
-  hsnCode: string | null;
+  hsnCode: string;
   listPrice: number;
   unit: string;
   taxPercent: number;
@@ -81,7 +92,13 @@ export interface Item {
   updatedAt: string;
 }
 
+// For creating a new item (omit auto-generated fields)
 export type InsertItem = Omit<Item, "id" | "createdAt" | "updatedAt">;
+
+// For updating an item (all fields optional except id)
+export type UpdateItem = Partial<InsertItem>;
+
+
 
 // ─── Transaction ─────────────────────────────────────────
 // billId removed — the link now lives the other way, as

@@ -14,3 +14,4 @@ export {
 } from "./engine";
 
 export { seedDatabase } from "./seed";
+export {db} from "./engine";

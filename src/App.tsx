@@ -11,6 +11,7 @@ import About from "@/pages/About";
 import Settings from "@/pages/Settings";
 import Bills from "@/pages/Bills";
 import Items from "@/pages/Items";
+import Categories from "@/pages/categories";
 import Transports from "@/pages/Transports";
 import NotFound from "@/pages/NotFound";
 import { useAuth } from "@/hooks/useAuth";
@@ -64,6 +65,16 @@ export default function App() {
           <RequireAuth>
             <Layout>
               <Items />
+            </Layout>
+          </RequireAuth>
+        }
+      />
+         <Route
+        path="/categories"
+        element={
+          <RequireAuth>
+            <Layout>
+              <Categories />
             </Layout>
           </RequireAuth>
         }

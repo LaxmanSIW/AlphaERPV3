@@ -16,6 +16,7 @@ import {
   FileText,
   Tag,
   Truck,
+  FolderTree
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -27,16 +28,18 @@ import { useToast } from "@/hooks/use-toast";
 import { trpc } from "@/providers/trpc";
  
 const navItems = [
-  { path: "/", label: "Dashboard", icon: LayoutDashboard, shortcut: "1" },
-  { path: "/bills", label: "Tax Invoices", icon: FileText, shortcut: "2" },
+  { path: "/", label: "Dashboard", icon: LayoutDashboard, shortcut: "0" },
+  { path: "/bills", label: "Tax Invoices", icon: FileText, shortcut: "1" },
+  {path: "/categories", label: "Categories", icon: FolderTree, shortcut: "2" },
   { path: "/items", label: "Item Catalog", icon: Tag, shortcut: "3" },
-  { path: "/transports", label: "Transports", icon: Truck, shortcut: "0" },
-  { path: "/transactions", label: "Transactions", icon: BookOpen, shortcut: "4" },
-  { path: "/buyers", label: "Buyers", icon: Users, shortcut: "5" },
-  { path: "/reports", label: "Reports", icon: BarChart3, shortcut: "6" },
-  { path: "/bulk-upload", label: "Bulk Upload", icon: Upload, shortcut: "7" },
-  { path: "/about", label: "About", icon: Info, shortcut: "8" },
-  { path: "/settings", label: "Settings", icon: Settings, shortcut: "9" },
+  { path: "/transports", label: "Transports", icon: Truck, shortcut: "4" },
+  { path: "/transactions", label: "Transactions", icon: BookOpen, shortcut: "5" },
+  { path: "/buyers", label: "Buyers", icon: Users, shortcut: "6" },
+  { path: "/reports", label: "Reports", icon: BarChart3, shortcut: "7" },
+  { path: "/bulk-upload", label: "Bulk Upload", icon: Upload, shortcut: "8" },
+  { path: "/about", label: "About", icon: Info, shortcut: "9" },
+  { path: "/settings", label: "Settings", icon: Settings, shortcut: "10" },
+  
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {

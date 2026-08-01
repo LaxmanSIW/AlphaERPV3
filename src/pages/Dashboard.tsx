@@ -1,3 +1,4 @@
+// dashboard.tsx
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -66,7 +67,7 @@ function KPICard({
                   }`}
                 >
                   {trend.positive ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
-                  {trend.value}%
+                  {Math.abs(trend.value)}%
                 </span>
                 <span className="text-xs text-[#3d4f6f]">vs last month</span>
               </div>
@@ -145,17 +146,31 @@ export default function Dashboard() {
   const [parcelView, setParcelView] = useState<"Day" | "Week" | "Month" | "Year">("Month");
   const [recentView, setRecentView] = useState<"Transactions" | "Bills">("Transactions");
 
-  // Fetch dashboard data
-  const { data: stats, isLoading: statsLoading } = trpc.dashboard.stats.useQuery(
+  // Fetch All-Time and Current Period stats
+  const { data: allTimeStats, isLoading: allTimeLoading } = trpc.dashboard.allTimeStats.useQuery(
     { bookType: bookType as any },
     { enabled: true }
   );
+  const { data: currentStats, isLoading: currentLoading } = trpc.dashboard.currentPeriodStats.useQuery(
+    { bookType: bookType as any },
+    { enabled: true }
+  );
+
+  // Fetch Top 5 Lists (All Time)
   const { data: topDebtors } = trpc.dashboard.topDebtors.useQuery(
     { bookType: bookType as any },
     { enabled: true }
   );
-  const { data: topPaymasters } = trpc.dashboard.topPaymasters.useQuery(undefined, { enabled: true });
-  const { data: topVolumeBuyers } = trpc.dashboard.topVolumeBuyers.useQuery(undefined, { enabled: true });
+  const { data: topPaymasters } = trpc.dashboard.topPaymasters.useQuery(
+    { bookType: bookType as any },
+    { enabled: true }
+  );
+  const { data: topVolumeBuyers } = trpc.dashboard.topVolumeBuyers.useQuery(
+    { bookType: bookType as any },
+    { enabled: true }
+  );
+
+  // Charts Data
   const { data: monthlyTrends } = trpc.dashboard.monthlyTrends.useQuery(
     { bookType: bookType as any },
     { enabled: true }
@@ -169,15 +184,10 @@ export default function Dashboard() {
     { enabled: true }
   );
 
-  // Fetch recent transactions
+  // Recent Transactions/Bills
   const { data: recentBills } = trpc.bill.list.useQuery({});
-
   const { data: recentTransactions } = trpc.transaction.list.useQuery(
     { limit: 10 },
-    { enabled: true }
-  );
-  const { data: allTimesales } = trpc.dashboard.allTimesales.useQuery(
-    { bookType: bookType as any },
     { enabled: true }
   );
 
@@ -212,14 +222,15 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* KPI Cards */}
+      {/* KPI Cards Section */}
       <div className="space-y-6">
+        {/* All-Time Accounts Overview */}
         <div>
           <h3 className="text-[10px] font-bold text-[#3d4f6f] uppercase tracking-wider mb-2.5">All-Time Accounts Overview</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
             <KPICard
-              title="Total sale Amount"
-              value={statsLoading ? "Loading..." : formatCurrency(allTimesales?.totalsaleAmount || 0)}
+              title="Total Sale Amount"
+              value={allTimeLoading ? "Loading..." : formatCurrency(allTimeStats?.totalSaleAmount || 0)}
               icon={DollarSign}
               iconColor="text-purple-600"
               iconBg="bg-purple-100"
@@ -227,7 +238,7 @@ export default function Dashboard() {
             />
             <KPICard
               title="Total Payment Amount"
-              value={statsLoading ? "Loading..." : formatCurrency(allTimesales?.totalPaymentAmount || 0)}
+              value={allTimeLoading ? "Loading..." : formatCurrency(allTimeStats?.totalPaymentAmount || 0)}
               icon={Wallet}
               iconColor="text-green-600"
               iconBg="bg-green-100"
@@ -235,49 +246,68 @@ export default function Dashboard() {
             />
             <KPICard
               title="Outstanding Balance"
-              value={statsLoading ? "Loading..." : formatCurrency(stats?.totalOutstanding || 0)}
+              value={allTimeLoading ? "Loading..." : formatCurrency(allTimeStats?.outstandingBalance || 0)}
               icon={AlertCircle}
               iconColor="text-red-500"
               iconBg="bg-red-100"
               subtext="Across all buyers"
             />
-          </div>
-        </div>
-
-        <div>
-          <h3 className="text-[10px] font-bold text-[#3d4f6f] uppercase tracking-wider mb-2.5">Current Period & Logistics Performance</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <KPICard
-              title="Total sales"
-              value={statsLoading ? "Loading..." : formatCurrency(stats?.totalsales || 0)}
-              icon={TrendingUp}
-              iconColor="text-[#c4703f]"
-              iconBg="bg-[#c4703f]/10"
-              trend={{ value: 12.5, positive: true }}
-            />
-            <KPICard
-              title="payments Received"
-              value={statsLoading ? "Loading..." : formatCurrency(stats?.totalpayments || 0)}
-              icon={Wallet}
-              iconColor="text-green-600"
-              iconBg="bg-green-100"
-              trend={{ value: 8.2, positive: true }}
-            />
             <KPICard
               title="Total Pieces Sold"
-              value={statsLoading ? "Loading..." : `${(stats?.totalPieces || 0).toLocaleString("en-IN")}`}
+              value={allTimeLoading ? "Loading..." : `${(allTimeStats?.totalPiecesSold || 0).toLocaleString("en-IN")}`}
               icon={Package}
               iconColor="text-blue-500"
               iconBg="bg-blue-100"
-              subtext="Trousers this period"
+              subtext="All time trousers"
             />
             <KPICard
               title="Total Parcels Sent"
-              value={parcelStatsLoading ? "Loading..." : `${(parcelStats?.totalParcels || 0).toLocaleString("en-IN")}`}
+              value={allTimeLoading ? "Loading..." : `${(allTimeStats?.totalParcelsSent || 0).toLocaleString("en-IN")}`}
               icon={Package}
               iconColor="text-orange-600"
               iconBg="bg-orange-100"
-              subtext="From created bills"
+              subtext="All time shipments"
+            />
+          </div>
+        </div>
+
+        {/* Current Period & Logistics Performance */}
+        <div>
+          <h3 className="text-[10px] font-bold text-[#3d4f6f] uppercase tracking-wider mb-2.5">
+            Current Period & Logistics Performance ({currentStats?.periodLabel || "..."})
+          </h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KPICard
+              title="Total Sales"
+              value={currentLoading ? "Loading..." : formatCurrency(currentStats?.totalSales || 0)}
+              icon={TrendingUp}
+              iconColor="text-[#c4703f]"
+              iconBg="bg-[#c4703f]/10"
+              trend={{ value: currentStats?.trends.sales || 0, positive: (currentStats?.trends.sales || 0) >= 0 }}
+            />
+            <KPICard
+              title="Payments Received"
+              value={currentLoading ? "Loading..." : formatCurrency(currentStats?.totalPayments || 0)}
+              icon={Wallet}
+              iconColor="text-green-600"
+              iconBg="bg-green-100"
+              trend={{ value: currentStats?.trends.payments || 0, positive: (currentStats?.trends.payments || 0) >= 0 }}
+            />
+            <KPICard
+              title="Pieces Sold"
+              value={currentLoading ? "Loading..." : `${(currentStats?.totalPieces || 0).toLocaleString("en-IN")}`}
+              icon={Package}
+              iconColor="text-blue-500"
+              iconBg="bg-blue-100"
+              trend={{ value: currentStats?.trends.pieces || 0, positive: (currentStats?.trends.pieces || 0) >= 0 }}
+            />
+            <KPICard
+              title="Parcels Sent"
+              value={currentLoading ? "Loading..." : `${(currentStats?.totalParcels || 0).toLocaleString("en-IN")}`}
+              icon={Package}
+              iconColor="text-orange-600"
+              iconBg="bg-orange-100"
+              trend={{ value: currentStats?.trends.parcels || 0, positive: (currentStats?.trends.parcels || 0) >= 0 }}
             />
           </div>
         </div>
@@ -288,7 +318,7 @@ export default function Dashboard() {
         <Card className="border-[#d9cfc0] bg-white">
           <CardHeader>
             <CardTitle className="text-base font-semibold text-[#1e2a4a]">
-              Monthly sales vs payments
+              Monthly Sales vs Payments
             </CardTitle>
             <p className="text-xs text-[#3d4f6f]">Last 12 months</p>
           </CardHeader>
@@ -314,7 +344,7 @@ export default function Dashboard() {
                 <Line
                   type="monotone"
                   dataKey="sales"
-                  name="sales"
+                  name="Sales"
                   stroke="#c4703f"
                   strokeWidth={2}
                   dot={{ r: 4, fill: "#c4703f" }}
@@ -322,7 +352,7 @@ export default function Dashboard() {
                 <Line
                   type="monotone"
                   dataKey="payments"
-                  name="payments"
+                  name="Payments"
                   stroke="#4a9b6b"
                   strokeWidth={2}
                   dot={{ r: 4, fill: "#4a9b6b" }}
@@ -399,7 +429,7 @@ export default function Dashboard() {
               <div className="text-4xl font-extrabold font-mono text-orange-600 mb-2">
                 {parcelStatsLoading ? "..." : (parcelStats?.totalParcels || 0).toLocaleString("en-IN")}
               </div>
-              <div className="text-sm font-semibold text-[#1e2a4a]">Total Parcels</div>
+              <div className="text-sm font-semibold text-[#1e2a4a]">Total Parcels (All Time)</div>
               <div className="text-xs text-[#3d4f6f] mt-1">Aggregated across all matching invoices for the active filter.</div>
             </div>
             <div className="lg:col-span-3">
@@ -430,25 +460,25 @@ export default function Dashboard() {
         </CardContent>
       </Card>
 
-      {/* Top 5 Widgets */}
+      {/* Top 5 Widgets (All Time) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <Top5Card
           title="Top 5 Debtors"
-          subtitle="Highest outstanding"
+          subtitle="Highest outstanding (All time)"
           iconColor="bg-red-500"
           items={topDebtors?.map((d) => ({ buyerId: d.buyerId, companyName: d.companyName, value: d.outstanding })) || []}
           onItemClick={(id) => navigate(`/buyers?id=${id}`)}
         />
         <Top5Card
           title="Top 5 Paymasters"
-          subtitle="Most payments (30 days)"
+          subtitle="Most payments (All time)"
           iconColor="bg-green-500"
           items={topPaymasters?.map((p) => ({ buyerId: p.buyerId, companyName: p.companyName, value: p.totalPaid })) || []}
           onItemClick={(id) => navigate(`/buyers?id=${id}`)}
         />
         <Top5Card
           title="Volume Leaders"
-          subtitle="Most pieces purchased"
+          subtitle="Most pieces purchased (All time)"
           iconColor="bg-blue-500"
           items={topVolumeBuyers?.map((v) => ({ buyerId: v.buyerId, companyName: v.companyName, value: v.totalQuantity })) || []}
           valuePrefix=""
@@ -457,7 +487,7 @@ export default function Dashboard() {
         />
       </div>
 
-      {/* Recent Transactions */}
+      {/* Recent Transactions / Bills (Left as is) */}
       <Card className="border-[#d9cfc0] bg-white">
         <CardHeader className="flex flex-row items-center justify-between">
           <div>
@@ -487,7 +517,7 @@ export default function Dashboard() {
           </Button>
         </CardHeader>
         <CardContent>
-                    <div className="overflow-x-auto">
+          <div className="overflow-x-auto">
             {recentView === "Transactions" ? (
             <table className="w-full">
               <thead>
@@ -510,7 +540,7 @@ export default function Dashboard() {
                     <td className="py-3 px-4">
                       <span
                         className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold ${
-                          tx.bookType === "CC"
+                          String(tx.bookType).toUpperCase() === "CC"
                             ? "bg-blue-100 text-blue-700"
                             : "bg-green-100 text-green-700"
                         }`}
@@ -526,12 +556,12 @@ export default function Dashboard() {
                             : "bg-green-100 text-green-700"
                         }`}
                       >
-                        {tx.transactionType === "sale" ? "sale" : "Payment"}
+                        {tx.transactionType === "sale" ? "Sale" : "Payment"}
                       </span>
                     </td>
                     <td className="py-3 px-4 text-sm text-right font-mono">{tx.totalQuantity || 0}</td>
                     <td className="py-3 px-4 text-sm text-right font-mono">
-                      ₹ {parseFloat(tx.amount as string).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                      ₹ {parseFloat(String(tx.amount)).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                     </td>
                   </tr>
                 ))}
@@ -578,7 +608,7 @@ export default function Dashboard() {
             </table>
             )}
           </div>
-      </CardContent>
+        </CardContent>
       </Card>
     </div>
   );
