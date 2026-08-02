@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, adminQuery } from "../middleware";
 import { db } from "../db/engine";
-import { findAll, findById, insert, update, remove } from "../queries/connection";
+import { findAll, findById, insert } from "../queries/connection";
 import type { Bill, Company, Buyer } from "../queries/connection";
 
 // Helper to auto-generate bill number
@@ -180,7 +180,6 @@ export const billRouter = createRouter({
       }),
     )
     .mutation(async ({ input }) => {
-      const now = new Date().toISOString();
       const buyer = findById<Buyer>("buyers", input.buyerId);
       if (!buyer) throw new Error("Buyer not found");
 
@@ -453,22 +452,38 @@ export const billRouter = createRouter({
     }),
 
   delete: adminQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input }) => {
       const bill = findById<Bill>("bills", input.id);
       if (!bill) throw new Error("Bill not found");
 
+      const reason = input.reason || "Invoice deleted by user";
+
       const deleteTx = db.transaction(() => {
-        // Delete billItems first (cascade should handle this, but be explicit)
+        // Soft delete the transaction associated with this bill
+        db.prepare(
+          `UPDATE transactions SET deleted = 1, deletedReason = ?, deletedAt = datetime('now'), updatedAt = datetime('now') WHERE id = ?`
+        ).run(reason, bill.transactionId);
+
+        // Delete bill and line items
         db.prepare(`DELETE FROM billItems WHERE billId=?`).run(input.id);
-        // Delete bill (cascade will delete transaction too)
         db.prepare(`DELETE FROM bills WHERE id=?`).run(input.id);
-        // Soft-delete the transaction (in case cascade doesn't)
-        db.prepare(`DELETE FROM transactions WHERE id=?`).run(bill.transactionId);
+
+        // Audit Log
+        insert<any>("auditLogs", {
+          tableName: "bills",
+          recordId: input.id,
+          action: "DELETE",
+          oldValues: bill,
+          newValues: null,
+          reason,
+          userId: "system",
+          createdAt: new Date().toISOString(),
+        });
       });
 
       deleteTx();
-      return { message: "Bill deleted successfully" };
+      return { message: "Invoice deleted and archived successfully" };
     }),
 
   detail: adminQuery

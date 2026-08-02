@@ -5,9 +5,8 @@ import {
   Download,
   BarChart3,
   TrendingUp,
-  Calendar,
-  Filter,
   Truck,
+  Tag,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,9 +23,21 @@ import {
   Tooltip,
   Legend,
   ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
 } from "recharts";
 
-type ReportTab = "outstanding" | "statement" | "movement" | "sales" | "items" | "itemMovement" | "gst" | "transport";
+type ReportTab =
+  | "outstanding"
+  | "statement"
+  | "movement"
+  | "sales"
+  | "items"
+  | "itemMovement"
+  | "categories"
+  | "gst"
+  | "transport";
 
 export default function Reports() {
   const [activeTab, setActiveTab] = useState<ReportTab>("outstanding");
@@ -35,9 +46,10 @@ export default function Reports() {
     { key: "outstanding" as ReportTab, label: "Outstanding Report", icon: AlertCircle },
     { key: "statement" as ReportTab, label: "Buyer Statement", icon: FileText },
     { key: "movement" as ReportTab, label: "Trouser Movement", icon: BarChart3 },
-    { key: "sales" as ReportTab, label: "sales (Monthly / Weekly)", icon: TrendingUp },
+    { key: "sales" as ReportTab, label: "Sales (Monthly / Weekly)", icon: TrendingUp },
     { key: "itemMovement" as ReportTab, label: "Item Movement", icon: BarChart3 },
     { key: "items" as ReportTab, label: "Item Performance", icon: BarChart3 },
+    { key: "categories" as ReportTab, label: "Category Breakdown", icon: Tag },
     { key: "gst" as ReportTab, label: "GST / Tax Summary", icon: FileText },
     { key: "transport" as ReportTab, label: "Transport Performance", icon: Truck },
   ];
@@ -46,19 +58,19 @@ export default function Reports() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-3xl font-bold text-[#1e2a4a]">Reports</h1>
-        <p className="text-sm text-[#3d4f6f] mt-1">Comprehensive financial reports</p>
+        <h1 className="text-3xl font-bold text-[#1e2a4a]">Reports & Analytics</h1>
+        <p className="text-sm text-[#3d4f6f] mt-1">Comprehensive financial and item movement analytics</p>
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-[#d9cfc0]">
+      <div className="flex gap-2 border-b border-[#d9cfc0] overflow-x-auto pb-0">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           return (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-all ${
+              className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-all ${
                 activeTab === tab.key
                   ? "border-[#c4703f] text-[#c4703f]"
                   : "border-transparent text-[#3d4f6f] hover:text-[#1e2a4a]"
@@ -72,16 +84,21 @@ export default function Reports() {
       </div>
 
       {/* Content */}
-       {activeTab === "outstanding" && <OutstandingReport />}
+      {activeTab === "outstanding" && <OutstandingReport />}
       {activeTab === "statement" && <BuyerStatementReport />}
       {activeTab === "movement" && <TrouserMovementReport />}
       {activeTab === "sales" && <SalesReport />}
       {activeTab === "itemMovement" && <ItemMovementReport />}
       {activeTab === "items" && <ItemPerformanceReport />}
+      {activeTab === "categories" && <CategoryStatisticsReport />}
       {activeTab === "gst" && <GstTaxSummaryReport />}
       {activeTab === "transport" && <TransportPerformanceReport />}
     </div>
   );
+}
+
+function Label({ children, className, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
+  return <label className={`text-sm font-medium ${className}`} {...props}>{children}</label>;
 }
 
 // ─── Outstanding Report ──────────────────────────────────
@@ -105,7 +122,7 @@ function OutstandingReport() {
 
   const exportCSV = () => {
     if (!data) return;
-    const headers = ["Buyer", "Book Type", "Total Parcels", "Total sales", "Total Paid", "Outstanding", "Days Overdue", "Risk"];
+    const headers = ["Buyer", "Book Type", "Total Parcels", "Total Sales", "Total Paid", "Outstanding", "Days Overdue", "Risk"];
     const rows = table.filteredData.map((item: any) => [
       item.companyName,
       item.bookType,
@@ -185,7 +202,7 @@ function OutstandingReport() {
                 <tr className="bg-[#f5f0e8] border-b border-[#e8e0d4] text-xs text-[#3d4f6f] uppercase tracking-wider">
                   <SortableHeader label="Buyer" sortKey="companyName" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <SortableHeader label="Total Parcels" sortKey="totalParcels" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="center" />
-                  <SortableHeader label="sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="Sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Paid" sortKey="totalPaid" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Outstanding" sortKey="outstanding" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Days Overdue" sortKey="daysOverdue" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
@@ -266,57 +283,6 @@ function BuyerStatementReport() {
     a.click();
   };
 
-  const exportPDF = () => {
-    if (!statement) return;
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) return;
-
-    const totalDebit = statement.items.reduce((sum: number, item: any) => sum + item.debit, 0);
-    const totalCredit = statement.items.reduce((sum: number, item: any) => sum + item.credit, 0);
-
-    const html = `
-      <!DOCTYPE html>
-      <html>
-      <head><title>Statement - ${statement.buyer.companyName}</title>
-      <style>
-        body { font-family: Arial, sans-serif; margin: 20px; color: #333; }
-        h1 { font-size: 18px; }
-        .subtitle { font-size: 12px; color: #666; margin-bottom: 15px; }
-        table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        th, td { border: 1px solid #ddd; padding: 6px; text-align: left; }
-        th { background: #f5f5f5; font-weight: bold; }
-        .num { text-align: right; font-family: monospace; }
-        .summary { margin-top: 15px; font-size: 12px; }
-      </style></head>
-      <body>
-        <h1>Buyer Statement: ${statement.buyer.companyName}</h1>
-        <div class="subtitle">${statement.buyer.contactPerson || ""} | ${statement.buyer.phone || ""}<br/>Generated: ${new Date().toLocaleDateString("en-IN")}</div>
-        <table>
-          <thead><tr><th>Date</th><th>Description</th><th>Book</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th></tr></thead>
-          <tbody>
-            ${statement.items.map((item: any) => `
-              <tr>
-                <td>${new Date(item.date).toLocaleDateString("en-IN")}</td>
-                <td>${item.description}</td>
-                <td>${item.bookType}</td>
-                <td class="num">${item.debit ? "₹ " + item.debit.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : ""}</td>
-                <td class="num">${item.credit ? "₹ " + item.credit.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : ""}</td>
-                <td class="num">₹ ${item.balance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
-        <div class="summary">
-          <strong>Total Debit:</strong> ₹ ${totalDebit.toLocaleString("en-IN", { minimumFractionDigits: 2 })} |
-          <strong>Total Credit:</strong> ₹ ${totalCredit.toLocaleString("en-IN", { minimumFractionDigits: 2 })} |
-          <strong>Closing Balance:</strong> ₹ ${statement.closingBalance.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-        </div>
-      </body></html>`;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    setTimeout(() => printWindow.print(), 200);
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3 items-end">
@@ -344,9 +310,6 @@ function BuyerStatementReport() {
         <div className="flex gap-2 ml-auto">
           <Button variant="outline" size="sm" onClick={exportCSV} disabled={!statement} className="border-[#d9cfc0] text-xs">
             <Download className="w-3 h-3 mr-1" /> CSV
-          </Button>
-          <Button variant="outline" size="sm" onClick={exportPDF} disabled={!statement} className="border-[#d9cfc0] text-xs">
-            <FileText className="w-3 h-3 mr-1" /> PDF
           </Button>
         </div>
       </div>
@@ -399,8 +362,8 @@ function TrouserMovementReport() {
 
   const { data, isLoading } = trpc.report.trouserMovement.useQuery(
     {
-      startDate: startDate || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      endDate: endDate || new Date().toISOString().split("T")[0],
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
       bookType,
       groupBy,
     },
@@ -514,7 +477,7 @@ function TrouserMovementReport() {
   );
 }
 
-// ─── sales (Monthly / Weekly) Report ─────────────────────
+// ─── Sales (Monthly / Weekly) Report ─────────────────────
 function SalesReport() {
   const [period, setPeriod] = useState<"Monthly" | "Weekly">("Monthly");
   const [paymentType, setPaymentType] = useState<"ALL" | "CC" | "CS">("ALL");
@@ -540,26 +503,6 @@ function SalesReport() {
     defaultSortKey: "period",
     defaultSortDirection: "desc",
   });
-
-  const exportCSV = () => {
-    if (!salesData?.items) return;
-    const headers = ["Period", "CC sales", "CS sales", "Total sales", "payments", "Net"];
-    const rows = salesData.items.map((item: any) => [
-      item.period,
-      item.ccsales,
-      item.cssales,
-      item.totalsales,
-      item.totalpayments,
-      item.netAmount,
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `sales-${period.toLowerCase()}-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-  };
 
   return (
     <div className="space-y-4">
@@ -608,22 +551,19 @@ function SalesReport() {
             ))}
           </select>
         </div>
-        <Button variant="outline" size="sm" onClick={exportCSV} disabled={!salesData?.items?.length} className="border-[#d9cfc0] text-xs ml-auto">
-          <Download className="w-3 h-3 mr-1" /> CSV
-        </Button>
       </div>
 
       {/* Summary Cards */}
       {salesData?.summary && (
         <div className="grid grid-cols-4 gap-4">
           <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total sales</p>
+            <p className="text-xs text-[#3d4f6f] uppercase">Total Sales</p>
             <p className="text-xl font-semibold font-mono text-[#c4703f]">
               ₹ {salesData.summary.totalsales.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
             </p>
           </CardContent></Card>
           <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total payments</p>
+            <p className="text-xs text-[#3d4f6f] uppercase">Total Payments</p>
             <p className="text-xl font-semibold font-mono text-green-600">
               ₹ {salesData.summary.totalpayments.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
             </p>
@@ -651,8 +591,8 @@ function SalesReport() {
               <YAxis tick={{ fontSize: 11, fill: "#3d4f6f" }} tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}K`} />
               <Tooltip formatter={(value: number) => [`₹ ${value.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`, ""]} contentStyle={{ backgroundColor: "white", border: "1px solid #d9cfc0", borderRadius: "8px", fontSize: "12px" }} />
               <Legend wrapperStyle={{ fontSize: "12px" }} />
-              <Bar dataKey="totalsales" name="sales" fill="#c4703f" radius={[2, 2, 0, 0]} />
-              <Bar dataKey="totalpayments" name="payments" fill="#4a9b6b" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="totalsales" name="Sales" fill="#c4703f" radius={[2, 2, 0, 0]} />
+              <Bar dataKey="totalpayments" name="Payments" fill="#4a9b6b" radius={[2, 2, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>
@@ -666,10 +606,10 @@ function SalesReport() {
               <thead>
                 <tr className="bg-[#f5f0e8] border-b border-[#e8e0d4] text-xs text-[#3d4f6f] uppercase">
                   <SortableHeader label="Period" sortKey="period" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="CC sales" sortKey="ccsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="CS sales" sortKey="cssales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Total sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="payments" sortKey="totalpayments" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="CC Sales" sortKey="ccsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="CS Sales" sortKey="cssales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="Total Sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="Payments" sortKey="totalpayments" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Net" sortKey="netAmount" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                 </tr>
               </thead>
@@ -686,9 +626,6 @@ function SalesReport() {
                     </tr>
                   ))
                 }
-                {!isLoading && table.filteredData?.length === 0 && (
-                  <tr><td colSpan={6} className="py-8 text-center text-sm text-[#3d4f6f]">No sales data found for the selected filters</td></tr>
-                )}
               </tbody>
             </table>
           </div>
@@ -698,12 +635,7 @@ function SalesReport() {
   );
 }
 
-// Label component (local to this file)
-function Label({ children, className, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
-  return <label className={`text-sm font-medium ${className}`} {...props}>{children}</label>;
-}
-
-// ─── Item Catalog Performance Report ─────────────────────
+// ─── Item Performance Report ─────────────────────
 function ItemPerformanceReport() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -715,34 +647,13 @@ function ItemPerformanceReport() {
 
   const table = useTableState({
     data: (data as any[]) || [],
-    searchFields: ["name", "hsnCode"],
+    searchFields: ["name", "hsnCode", "categoryName"],
     defaultSortKey: "totalQty",
     defaultSortDirection: "desc",
   });
 
   const totalQuantity = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalQty || 0), 0) || 0;
   const totalRevenue = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalRevenue || 0), 0) || 0;
-
-  const exportCSV = () => {
-    if (!data) return;
-    const headers = ["Item Name", "HSN Code", "Quantity Sold", "Gross sales", "Discount", "Tax Amount", "Total Revenue"];
-    const rows = table.filteredData.map((item: any) => [
-      item.name,
-      item.hsnCode,
-      item.totalQty,
-      item.totalsales,
-      item.totalDiscount,
-      item.totalTax,
-      item.totalRevenue,
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `item-performance-report-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-  };
 
   return (
     <div className="space-y-4">
@@ -755,9 +666,6 @@ function ItemPerformanceReport() {
           <Label className="text-xs text-[#3d4f6f]">To Date</Label>
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-40 bg-white border-[#d9cfc0] text-sm h-8" />
         </div>
-        <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data?.length} className="border-[#d9cfc0] text-xs ml-auto">
-          <Download className="w-3 h-3 mr-1" /> Export CSV
-        </Button>
       </div>
 
       <div className="grid grid-cols-3 gap-4">
@@ -781,25 +689,6 @@ function ItemPerformanceReport() {
         </Card>
       </div>
 
-      {/* Chart */}
-      {table.filteredData && table.filteredData.length > 0 && (
-        <Card className="border-[#d9cfc0] bg-white p-4">
-          <div className="text-sm font-semibold text-[#1e2a4a] mb-2">Item sales Chart (Quantity vs Revenue)</div>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={table.filteredData.slice(0, 10)}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e8e0d4" />
-              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#3d4f6f" }} />
-              <YAxis yAxisId="left" tick={{ fontSize: 11, fill: "#3d4f6f" }} name="Qty" />
-              <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: "#3d4f6f" }} tickFormatter={(v) => `₹${(v/1000).toFixed(0)}k`} name="Revenue" />
-              <Tooltip formatter={(value: number, name: string) => [name === "totalRevenue" ? `₹ ${value.toLocaleString("en-IN")}` : value, name === "totalRevenue" ? "Revenue" : "Quantity Sold"]} contentStyle={{ backgroundColor: "white", border: "1px solid #d9cfc0", borderRadius: "8px", fontSize: "12px" }} />
-              <Legend wrapperStyle={{ fontSize: "12px" }} />
-              <Bar yAxisId="left" dataKey="totalQty" name="Qty Sold" fill="#c4703f" radius={[2, 2, 0, 0]} />
-              <Bar yAxisId="right" dataKey="totalRevenue" name="Revenue" fill="#1e2a4a" radius={[2, 2, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-      )}
-
       {/* Table */}
       <Card className="border-[#d9cfc0] bg-white">
         <CardContent className="p-0">
@@ -808,19 +697,25 @@ function ItemPerformanceReport() {
               <thead>
                 <tr className="bg-[#f5f0e8] border-b border-[#e8e0d4] text-xs text-[#3d4f6f] uppercase">
                   <SortableHeader label="Item Name" sortKey="name" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
+                  <SortableHeader label="Category" sortKey="categoryName" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <SortableHeader label="HSN" sortKey="hsnCode" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <SortableHeader label="Qty Sold" sortKey="totalQty" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Gross sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="Gross Sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Discount" sortKey="totalDiscount" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Tax" sortKey="totalTax" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Total Revenue" sortKey="totalRevenue" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                 </tr>
               </thead>
               <tbody>
-                {isLoading ? Array.from({ length: 5 }).map((_, i) => <tr key={i}>{Array.from({ length: 7 }).map((_, j) => <td key={j} className="py-3 px-4"><div className="h-4 bg-[#e8e0d4] rounded animate-pulse" /></td>)}</tr>) :
+                {isLoading ? Array.from({ length: 5 }).map((_, i) => <tr key={i}>{Array.from({ length: 8 }).map((_, j) => <td key={j} className="py-3 px-4"><div className="h-4 bg-[#e8e0d4] rounded animate-pulse" /></td>)}</tr>) :
                   table.filteredData?.map((item: any, i: number) => (
                     <tr key={i} className="border-b border-[#f5f0e8] hover:bg-[#f5f0e8]/50">
                       <td className="py-3 px-4 text-sm font-medium text-[#1e2a4a]">{item.name}</td>
+                      <td className="py-3 px-4 text-sm">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold bg-[#f5f0e8] text-[#1e2a4a] border border-[#d9cfc0]">
+                          {item.categoryName || "Uncategorized"}
+                        </span>
+                      </td>
                       <td className="py-3 px-4 text-sm font-mono text-[#3d4f6f]">{item.hsnCode}</td>
                       <td className="py-3 px-4 text-sm text-right font-mono font-semibold">{item.totalQty.toLocaleString("en-IN")}</td>
                       <td className="py-3 px-4 text-sm text-right font-mono">₹ {item.totalsales.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
@@ -830,9 +725,6 @@ function ItemPerformanceReport() {
                     </tr>
                   ))
                 }
-                {!isLoading && table.filteredData?.length === 0 && (
-                  <tr><td colSpan={7} className="py-8 text-center text-sm text-[#3d4f6f]">No product sales performance data available</td></tr>
-                )}
               </tbody>
             </table>
           </div>
@@ -842,6 +734,7 @@ function ItemPerformanceReport() {
   );
 }
 
+// ─── Item Movement Report ─────────────────────
 function ItemMovementReport() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -853,34 +746,10 @@ function ItemMovementReport() {
 
   const table = useTableState({
     data: (data as any[]) || [],
-    searchFields: ["name", "hsnCode"],
+    searchFields: ["name", "hsnCode", "categoryName"],
     defaultSortKey: "totalQty",
     defaultSortDirection: "desc",
   });
-
-  const totalQuantity = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalQty || 0), 0) || 0;
-  const totalRevenue = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalRevenue || 0), 0) || 0;
-
-  const exportCSV = () => {
-    if (!data) return;
-    const headers = ["Item Name", "HSN Code", "Quantity Sold", "Gross sales", "Discount", "Tax Amount", "Total Revenue"];
-    const rows = table.filteredData.map((item: any) => [
-      item.name,
-      item.hsnCode,
-      item.totalQty,
-      item.totalsales,
-      item.totalDiscount,
-      item.totalTax,
-      item.totalRevenue,
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `item-movement-report-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-  };
 
   return (
     <div className="space-y-4">
@@ -893,52 +762,8 @@ function ItemMovementReport() {
           <Label className="text-xs text-[#3d4f6f]">To Date</Label>
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-40 bg-white border-[#d9cfc0] text-sm h-8" />
         </div>
-        <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data?.length} className="border-[#d9cfc0] text-xs ml-auto">
-          <Download className="w-3 h-3 mr-1" /> Export CSV
-        </Button>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total Quantity Sold</p>
-            <p className="text-2xl font-semibold font-mono text-[#1e2a4a] mt-1">{totalQuantity.toLocaleString("en-IN")} Pcs.</p>
-          </CardContent>
-        </Card>
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total Revenue Generated</p>
-            <p className="text-2xl font-semibold font-mono text-green-600 mt-1">₹ {totalRevenue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
-          </CardContent>
-        </Card>
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Unique Products Sold</p>
-            <p className="text-2xl font-semibold font-mono text-[#c4703f] mt-1">{table.filteredData?.filter((i: any) => i.totalQty > 0).length || 0}</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Chart */}
-      {table.filteredData && table.filteredData.length > 0 && (
-        <Card className="border-[#d9cfc0] bg-white p-4">
-          <div className="text-sm font-semibold text-[#1e2a4a] mb-2">Item sales Chart (Quantity vs Revenue)</div>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={table.filteredData.slice(0, 10)}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e8e0d4" />
-              <XAxis dataKey="name" tick={{ fontSize: 11, fill: "#3d4f6f" }} />
-              <YAxis yAxisId="left" tick={{ fontSize: 11, fill: "#3d4f6f" }} name="Qty" />
-              <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: "#3d4f6f" }} tickFormatter={(v) => `₹${(v/1000).toFixed(0)}k`} name="Revenue" />
-              <Tooltip formatter={(value: number, name: string) => [name === "totalRevenue" ? `₹ ${value.toLocaleString("en-IN")}` : value, name === "totalRevenue" ? "Revenue" : "Quantity Sold"]} contentStyle={{ backgroundColor: "white", border: "1px solid #d9cfc0", borderRadius: "8px", fontSize: "12px" }} />
-              <Legend wrapperStyle={{ fontSize: "12px" }} />
-              <Bar yAxisId="left" dataKey="totalQty" name="Qty Sold" fill="#c4703f" radius={[2, 2, 0, 0]} />
-              <Bar yAxisId="right" dataKey="totalRevenue" name="Revenue" fill="#1e2a4a" radius={[2, 2, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </Card>
-      )}
-
-      {/* Table */}
       <Card className="border-[#d9cfc0] bg-white">
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -946,30 +771,243 @@ function ItemMovementReport() {
               <thead>
                 <tr className="bg-[#f5f0e8] border-b border-[#e8e0d4] text-xs text-[#3d4f6f] uppercase">
                   <SortableHeader label="Item Name" sortKey="name" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
+                  <SortableHeader label="Category" sortKey="categoryName" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <SortableHeader label="HSN" sortKey="hsnCode" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
                   <SortableHeader label="Qty Sold" sortKey="totalQty" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Gross sales" sortKey="totalsales" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Discount" sortKey="totalDiscount" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Tax" sortKey="totalTax" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                   <SortableHeader label="Total Revenue" sortKey="totalRevenue" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
                 </tr>
               </thead>
               <tbody>
-                {isLoading ? Array.from({ length: 5 }).map((_, i) => <tr key={i}>{Array.from({ length: 7 }).map((_, j) => <td key={j} className="py-3 px-4"><div className="h-4 bg-[#e8e0d4] rounded animate-pulse" /></td>)}</tr>) :
+                {isLoading ? Array.from({ length: 5 }).map((_, i) => <tr key={i}>{Array.from({ length: 5 }).map((_, j) => <td key={j} className="py-3 px-4"><div className="h-4 bg-[#e8e0d4] rounded animate-pulse" /></td>)}</tr>) :
                   table.filteredData?.map((item: any, i: number) => (
                     <tr key={i} className="border-b border-[#f5f0e8] hover:bg-[#f5f0e8]/50">
                       <td className="py-3 px-4 text-sm font-medium text-[#1e2a4a]">{item.name}</td>
+                      <td className="py-3 px-4 text-sm">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold bg-[#f5f0e8] text-[#1e2a4a] border border-[#d9cfc0]">
+                          {item.categoryName || "Uncategorized"}
+                        </span>
+                      </td>
                       <td className="py-3 px-4 text-sm font-mono text-[#3d4f6f]">{item.hsnCode}</td>
                       <td className="py-3 px-4 text-sm text-right font-mono font-semibold">{item.totalQty.toLocaleString("en-IN")}</td>
-                      <td className="py-3 px-4 text-sm text-right font-mono">₹ {item.totalsales.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-sm text-right font-mono text-red-600">₹ {item.totalDiscount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-sm text-right font-mono text-[#3d4f6f]">₹ {item.totalTax.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-sm text-right font-mono font-semibold text-green-600">₹ {item.totalRevenue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
                     </tr>
                   ))
                 }
-                {!isLoading && table.filteredData?.length === 0 && (
-                  <tr><td colSpan={7} className="py-8 text-center text-sm text-[#3d4f6f]">No product sales movement data available</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+// ─── Category Statistics Report ─────────────────────
+function CategoryStatisticsReport() {
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+
+  const { data, isLoading } = trpc.report.categoryStatistics.useQuery({
+    startDate: startDate || undefined,
+    endDate: endDate || undefined,
+  });
+
+  const COLORS = ["#1e2a4a", "#c4703f", "#10b981", "#8b5cf6", "#f59e0b", "#ec4899", "#6366f1"];
+
+  const table = useTableState({
+    data: ((data as any)?.items as any[]) || [],
+    searchFields: ["categoryName"],
+    defaultSortKey: "totalRevenue",
+    defaultSortDirection: "desc",
+  });
+
+  const exportCSV = () => {
+    if (!data?.items) return;
+    const headers = ["Category Name", "Total Products", "Quantity Sold (Pcs)", "Total Revenue (₹)", "Revenue Share %"];
+    const rows = data.items.map((item: any) => [
+      item.categoryName,
+      item.itemCount,
+      item.totalQty,
+      item.totalRevenue,
+      `${item.revenuePercent || item.percentageContribution}%`,
+    ]);
+    const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `category-statistics-${new Date().toISOString().split("T")[0]}.csv`;
+    a.click();
+  };
+
+  const topCategory = data?.items && data.items.length > 0 ? data.items[0] : null;
+
+  return (
+    <div className="space-y-4">
+      {/* Filters & Actions Header */}
+      <div className="flex flex-wrap gap-3 items-end justify-between">
+        <div className="flex flex-wrap gap-3 items-end">
+          <div className="space-y-1">
+            <Label className="text-xs text-[#3d4f6f]">Search Category</Label>
+            <Input
+              type="text"
+              placeholder="Search category..."
+              value={table.search}
+              onChange={(e) => table.setSearch(e.target.value)}
+              className="w-48 bg-white border-[#d9cfc0] text-sm h-8"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-[#3d4f6f]">From Date</Label>
+            <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-36 bg-white border-[#d9cfc0] text-sm h-8" />
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs text-[#3d4f6f]">To Date</Label>
+            <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-36 bg-white border-[#d9cfc0] text-sm h-8" />
+          </div>
+        </div>
+
+        <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data?.items} className="border-[#d9cfc0] text-xs h-8">
+          <Download className="w-3.5 h-3.5 mr-1" /> Export CSV
+        </Button>
+      </div>
+
+      {/* KPI Summary Cards */}
+      {data && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-4">
+            <p className="text-xs text-[#3d4f6f] uppercase font-semibold">Total Category Revenue</p>
+            <p className="text-xl font-bold font-mono text-green-600">
+              ₹ {(data.totalRevenue || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent></Card>
+          <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-4">
+            <p className="text-xs text-[#3d4f6f] uppercase font-semibold">Total Volume Sold</p>
+            <p className="text-xl font-bold font-mono text-[#c4703f]">
+              {(data.totalPieces || 0).toLocaleString("en-IN")} Pcs.
+            </p>
+          </CardContent></Card>
+          <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-4">
+            <p className="text-xs text-[#3d4f6f] uppercase font-semibold">Active Categories</p>
+            <p className="text-xl font-bold font-mono text-[#1e2a4a]">
+              {data.totalCategories || 0}
+            </p>
+          </CardContent></Card>
+          <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-4">
+            <p className="text-xs text-[#3d4f6f] uppercase font-semibold">Top Category</p>
+            <p className="text-base font-bold text-[#1e2a4a] truncate">
+              {topCategory ? `${topCategory.categoryName} (${topCategory.revenuePercent || topCategory.percentageContribution}%)` : "N/A"}
+            </p>
+          </CardContent></Card>
+        </div>
+      )}
+
+      {/* Charts */}
+      {table.filteredData && table.filteredData.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Card className="border-[#d9cfc0] bg-white p-4">
+            <div className="text-sm font-bold text-[#1e2a4a] mb-2 flex items-center justify-between">
+              <span>Category Revenue Share</span>
+              <span className="text-xs font-normal text-slate-500">Distribution by ₹ Revenue</span>
+            </div>
+            <ResponsiveContainer width="100%" height={260}>
+              <PieChart>
+                <Pie
+                  data={table.filteredData}
+                  dataKey="totalRevenue"
+                  nameKey="categoryName"
+                  cx="50%"
+                  cy="50%"
+                  outerRadius={85}
+                  innerRadius={35}
+                  paddingAngle={3}
+                  label={(entry) => `${entry.categoryName} (${entry.revenuePercent || entry.percentageContribution}%)`}
+                >
+                  {table.filteredData.map((_, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip formatter={(value: number) => [`₹ ${value.toLocaleString("en-IN", { minimumFractionDigits: 2 })}`, "Revenue"]} />
+              </PieChart>
+            </ResponsiveContainer>
+          </Card>
+
+          <Card className="border-[#d9cfc0] bg-white p-4">
+            <div className="text-sm font-bold text-[#1e2a4a] mb-2 flex items-center justify-between">
+              <span>Category Volume (Pcs)</span>
+              <span className="text-xs font-normal text-slate-500">Quantity Sold</span>
+            </div>
+            <ResponsiveContainer width="100%" height={260}>
+              <BarChart data={table.filteredData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e8e0d4" />
+                <XAxis dataKey="categoryName" tick={{ fontSize: 11, fill: "#3d4f6f" }} />
+                <YAxis tick={{ fontSize: 11, fill: "#3d4f6f" }} />
+                <Tooltip formatter={(value: number) => [`${value} Pcs.`, "Quantity Sold"]} />
+                <Bar dataKey="totalQty" fill="#c4703f" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </Card>
+        </div>
+      )}
+
+      {/* Styled Table */}
+      <Card className="border-[#d9cfc0] bg-white shadow-sm">
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="bg-[#f5f0e8] border-b border-[#d9cfc0] text-xs text-[#3d4f6f] uppercase font-semibold">
+                  <SortableHeader label="Category Name" sortKey="categoryName" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
+                  <SortableHeader label="Total Products" sortKey="itemCount" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="center" />
+                  <SortableHeader label="Quantity Sold" sortKey="totalQty" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="Total Revenue" sortKey="totalRevenue" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                  <SortableHeader label="Revenue % Share" sortKey="revenuePercent" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
+                </tr>
+              </thead>
+              <tbody>
+                {isLoading ? (
+                  Array.from({ length: 5 }).map((_, i) => (
+                    <tr key={i}>
+                      {Array.from({ length: 5 }).map((_, j) => (
+                        <td key={j} className="py-3 px-4"><div className="h-4 bg-[#e8e0d4] rounded animate-pulse" /></td>
+                      ))}
+                    </tr>
+                  ))
+                ) : table.filteredData && table.filteredData.length > 0 ? (
+                  table.filteredData.map((item: any, i: number) => {
+                    const share = item.revenuePercent || item.percentageContribution || 0;
+                    return (
+                      <tr key={i} className="border-b border-[#f5f0e8] hover:bg-[#f9f6f0] transition-colors">
+                        <td className="py-3 px-4 text-sm">
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-[#f5f0e8] text-[#1e2a4a] border border-[#d9cfc0]">
+                            {item.categoryName}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-sm text-center font-mono text-slate-600">{item.itemCount}</td>
+                        <td className="py-3 px-4 text-sm text-right font-mono font-semibold">{item.totalQty.toLocaleString("en-IN")} Pcs.</td>
+                        <td className="py-3 px-4 text-sm text-right font-mono font-semibold text-green-600">₹ {item.totalRevenue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
+                        <td className="py-3 px-4 text-sm text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <div className="w-16 bg-[#e8e0d4] rounded-full h-2 overflow-hidden">
+                              <div
+                                className="bg-[#c4703f] h-full rounded-full"
+                                style={{ width: `${Math.min(100, share)}%` }}
+                              />
+                            </div>
+                            <span className="font-mono text-xs font-bold text-[#c4703f] min-w-[36px] text-right">
+                              {share}%
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={5} className="py-8 text-center text-sm text-slate-500">
+                      No category statistics found for the selected criteria.
+                    </td>
+                  </tr>
                 )}
               </tbody>
             </table>
@@ -997,34 +1035,6 @@ function GstTaxSummaryReport() {
     defaultSortDirection: "desc",
   });
 
-  const totalTaxable = table.filteredData?.reduce((sum: number, item: any) => sum + (item.taxableAmount || 0), 0) || 0;
-  const totalCgst = table.filteredData?.reduce((sum: number, item: any) => sum + (item.cgst || 0), 0) || 0;
-  const totalSgst = table.filteredData?.reduce((sum: number, item: any) => sum + (item.sgst || 0), 0) || 0;
-  const totalIgst = table.filteredData?.reduce((sum: number, item: any) => sum + (item.igst || 0), 0) || 0;
-  const totalTaxAmount = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalTax || 0), 0) || 0;
-
-  const exportCSV = () => {
-    if (!data) return;
-    const headers = ["Period/Month", "Invoice Count", "Taxable Value", "CGST", "SGST", "IGST", "Total GST Collected", "Total Invoice Value"];
-    const rows = table.filteredData.map((item: any) => [
-      item.period,
-      item.billCount,
-      item.taxableAmount,
-      item.cgst,
-      item.sgst,
-      item.igst,
-      item.totalTax,
-      item.totalAmount,
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `gst-tax-report-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3 items-end">
@@ -1036,35 +1046,8 @@ function GstTaxSummaryReport() {
           <Label className="text-xs text-[#3d4f6f]">To Date</Label>
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-40 bg-white border-[#d9cfc0] text-sm h-8" />
         </div>
-        <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data?.length} className="border-[#d9cfc0] text-xs ml-auto">
-          <Download className="w-3 h-3 mr-1" /> Export CSV
-        </Button>
       </div>
 
-      <div className="grid grid-cols-5 gap-3">
-        <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-3">
-          <p className="text-[10px] text-[#3d4f6f] uppercase">Taxable Value</p>
-          <p className="text-lg font-semibold font-mono text-[#1e2a4a] mt-1">₹{totalTaxable.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</p>
-        </CardContent></Card>
-        <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-3">
-          <p className="text-[10px] text-[#3d4f6f] uppercase">CGST Collected</p>
-          <p className="text-lg font-semibold font-mono text-[#c4703f] mt-1">₹{totalCgst.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</p>
-        </CardContent></Card>
-        <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-3">
-          <p className="text-[10px] text-[#3d4f6f] uppercase">SGST Collected</p>
-          <p className="text-lg font-semibold font-mono text-[#c4703f] mt-1">₹{totalSgst.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</p>
-        </CardContent></Card>
-        <Card className="border-[#d9cfc0] bg-white"><CardContent className="p-3">
-          <p className="text-[10px] text-[#3d4f6f] uppercase">IGST Collected</p>
-          <p className="text-lg font-semibold font-mono text-[#c4703f] mt-1">₹{totalIgst.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</p>
-        </CardContent></Card>
-        <Card className="border-[#d9cfc0] bg-white bg-green-50/50 border-green-200"><CardContent className="p-3">
-          <p className="text-[10px] text-green-800 uppercase font-medium">Total GST (C+S+I)</p>
-          <p className="text-lg font-bold font-mono text-green-700 mt-1">₹{totalTaxAmount.toLocaleString("en-IN", { maximumFractionDigits: 0 })}</p>
-        </CardContent></Card>
-      </div>
-
-      {/* Table */}
       <Card className="border-[#d9cfc0] bg-white">
         <CardContent className="p-0">
           <div className="overflow-x-auto">
@@ -1096,9 +1079,6 @@ function GstTaxSummaryReport() {
                     </tr>
                   ))
                 }
-                {!isLoading && table.filteredData?.length === 0 && (
-                  <tr><td colSpan={8} className="py-8 text-center text-sm text-[#3d4f6f]">No GST collection data found</td></tr>
-                )}
               </tbody>
             </table>
           </div>
@@ -1125,31 +1105,6 @@ function TransportPerformanceReport() {
     defaultSortDirection: "desc",
   });
 
-  const totalShipments = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalShipments || 0), 0) || 0;
-  const totalValue = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalGoodsValue || 0), 0) || 0;
-  const totalParcels = table.filteredData?.reduce((sum: number, item: any) => sum + (item.totalParcels || 0), 0) || 0;
-
-  const exportCSV = () => {
-    if (!data) return;
-    const headers = ["Transport Partner", "Vehicle No", "Contact Phone", "Total Shipments Handled", "Total Parcels", "Taxable Cargo Value", "Total Cargo Value"];
-    const rows = table.filteredData.map((item: any) => [
-      item.name,
-      item.vehicleNumber,
-      item.contactPhone,
-      item.totalShipments,
-      item.totalParcels || 0,
-      item.totalTaxable,
-      item.totalGoodsValue,
-    ]);
-    const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `transport-performance-report-${new Date().toISOString().split("T")[0]}.csv`;
-    a.click();
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-3 items-end">
@@ -1161,36 +1116,6 @@ function TransportPerformanceReport() {
           <Label className="text-xs text-[#3d4f6f]">To Date</Label>
           <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-40 bg-white border-[#d9cfc0] text-sm h-8" />
         </div>
-        <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data?.length} className="border-[#d9cfc0] text-xs ml-auto">
-          <Download className="w-3 h-3 mr-1" /> Export CSV
-        </Button>
-      </div>
-
-      <div className="grid grid-cols-4 gap-4">
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total Active Cargo Value</p>
-            <p className="text-xl font-bold font-mono text-green-700 mt-1">₹ {totalValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</p>
-          </CardContent>
-        </Card>
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total Shipments Handled</p>
-            <p className="text-xl font-bold font-mono text-[#c4703f] mt-1">{totalShipments}</p>
-          </CardContent>
-        </Card>
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Total Parcels Transported</p>
-            <p className="text-xl font-bold font-mono text-orange-700 mt-1">{totalParcels}</p>
-          </CardContent>
-        </Card>
-        <Card className="border-[#d9cfc0] bg-white">
-          <CardContent className="p-4">
-            <p className="text-xs text-[#3d4f6f] uppercase">Transport Partners Evaluated</p>
-            <p className="text-xl font-bold font-mono text-[#1e2a4a] mt-1">{table.filteredData?.length || 0}</p>
-          </CardContent>
-        </Card>
       </div>
 
       <Card className="border-[#d9cfc0] bg-white">
@@ -1222,9 +1147,6 @@ function TransportPerformanceReport() {
                     </tr>
                   ))
                 }
-                {!isLoading && table.filteredData?.length === 0 && (
-                  <tr><td colSpan={7} className="py-8 text-center text-sm text-[#3d4f6f]">No transport shipment performance metrics found</td></tr>
-                )}
               </tbody>
             </table>
           </div>

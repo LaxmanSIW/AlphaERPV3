@@ -16,8 +16,6 @@ import Transports from "@/pages/Transports";
 import NotFound from "@/pages/NotFound";
 import { useAuth } from "@/hooks/useAuth";
 
-import { WorkflowTablePage } from "@/pages/WorkflowTablePage";
-
 function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   const { user, isLoading } = useAuth();
@@ -157,16 +155,6 @@ export default function App() {
           <RequireAuth>
             <Layout>
               <Settings />
-            </Layout>
-          </RequireAuth>
-        }
-      />
-        <Route
-        path="/table/:tableName"
-        element={
-          <RequireAuth>
-            <Layout>
-              <WorkflowTablePage />
             </Layout>
           </RequireAuth>
         }

@@ -9,17 +9,14 @@ function checkIsInterState(pos: string, company: any) {
 import { useState, useEffect } from "react";
 import {
   Plus,
-  Search,
   Pencil,
   Trash2,
   FileText,
   Printer,
   ChevronLeft,
   ArrowLeft,
-  Trash,
-  Tag,
 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,8 +35,8 @@ import {
 } from "@/components/ui/select";
 import { trpc } from "@/providers/trpc";
 import { useToast } from "@/hooks/use-toast";
-import { useTableState } from "@/hooks/useTableState";
-import { SortableHeader } from "@/components/SortableHeader";
+import { DataTable, type ColumnDef } from "@/components/ui/data-table";
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 
 // Helper to convert number to Indian currency words
 function numberToWords(num: number): string {
@@ -179,13 +176,6 @@ export default function Bills() {
   const { data: transportsData } = trpc.transport.list.useQuery();
   const transports = transportsData?.transports || [];
 
-  const table = useTableState({
-    data: billsData?.bills || [],
-    searchFields: ["billNumber", "buyerName", "buyerGst"],
-    defaultSortKey: "id",
-    defaultSortDirection: "desc",
-  });
-
   const { data: nextBillData } = trpc.bill.getNextBillNumber.useQuery(
     undefined,
     { enabled: viewMode === "form" && !editingId },
@@ -240,10 +230,13 @@ export default function Bills() {
       }),
   });
 
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+
   const deleteMutation = trpc.bill.delete.useMutation({
     onSuccess: () => {
       utils.bill.list.invalidate();
-      toast({ title: "Success", description: "Invoice deleted successfully" });
+      toast({ title: "Success", description: "Invoice deleted and logged to audit trail" });
+      setDeleteTarget(null);
     },
     onError: (err) =>
       toast({
@@ -260,7 +253,7 @@ export default function Bills() {
       setNewItemModalOpen(false);
       // Auto-append the newly created item to the bill
       if (res.item) {
-        handleAddLineItem(res.item.id, parseFloat(res.item.listPrice) || 0);
+        handleAddLineItem(res.item.id, Number(res.item.listPrice) || 0);
       }
       setNewItemForm({
         name: "",
@@ -294,8 +287,8 @@ export default function Bills() {
   const openCreate = () => {
     setEditingId(null);
     const init = emptyForm();
-    if (companyData && companyData.state) {
-      init.placeOfSupply = companyData.state;
+    if (companyData && (companyData as any).state) {
+      init.placeOfSupply = (companyData as any).state;
     }
     const lastBuyerId = localStorage.getItem("lastBuyerId");
     if (lastBuyerId) {
@@ -332,16 +325,6 @@ export default function Bills() {
   const openPrint = (billId: number) => {
     setSelectedBillId(billId);
     setViewMode("print");
-  };
-
-  const handleDelete = (id: number) => {
-    if (
-      confirm(
-        "Are you sure you want to delete this invoice? This action is irreversible.",
-      )
-    ) {
-      deleteMutation.mutate({ id });
-    }
   };
 
   const handleAddLineItem = (itemId: number, customPrice?: number) => {
@@ -486,7 +469,7 @@ export default function Bills() {
     if (selectedBuyer) {
       setForm((prev) => ({
         ...prev,
-        placeOfSupply: selectedBuyer.state || companyData?.state || "",
+        placeOfSupply: selectedBuyer.state || (companyData as any)?.state || "",
         transportId:
           selectedBuyer.defaultTransportId || prev.transportId || null,
       }));
@@ -822,7 +805,7 @@ export default function Bills() {
                                   onClick={() => handleRemoveLineItem(idx)}
                                   className="h-6 w-6 text-gray-400 hover:text-red-500"
                                 >
-                                  <Trash className="w-3.5 h-3.5" />
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </Button>
                               </td>
                             </tr>
@@ -1562,6 +1545,92 @@ export default function Bills() {
     );
   }
 
+  const billColumns: ColumnDef<any>[] = [
+    {
+      key: "billNumber",
+      label: "Bill Number",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-semibold text-[#1e2a4a] font-mono text-sm">{row.billNumber}</span>,
+    },
+    {
+      key: "billDate",
+      label: "Invoice Date",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="text-slate-600 text-xs font-mono">
+          {new Date(row.billDate).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+        </span>
+      ),
+    },
+    {
+      key: "buyerName",
+      label: "Buyer Company",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-semibold text-[#1e2a4a] text-sm">{row.buyerName}</span>,
+    },
+    {
+      key: "buyerGst",
+      label: "GSTIN",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-mono text-xs text-slate-600">{row.buyerGst || "N/A"}</span>,
+    },
+    {
+      key: "totalAmount",
+      label: "Invoice Total",
+      sortable: true,
+      className: "text-right",
+      headerClassName: "text-right",
+      render: (row) => (
+        <span className="font-mono font-bold text-[#c4703f] text-sm">
+          ₹{parseFloat(row.totalAmount).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      filterable: false,
+      headerClassName: "text-right",
+      className: "text-right",
+      render: (row) => (
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openPrint(row.id)}
+            className="h-8 w-8 text-slate-500 hover:text-green-600 hover:bg-green-50"
+            title="View / Print Tax Invoice"
+          >
+            <Printer className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openEdit(row)}
+            className="h-8 w-8 text-slate-500 hover:text-[#c4703f] hover:bg-orange-50"
+            title="Edit Invoice"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setDeleteTarget(row)}
+            className="h-8 w-8 text-slate-500 hover:text-red-600 hover:bg-red-50"
+            title="Delete Invoice"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   // LIST MODE (Main Dashboard)
   return (
     <div className="space-y-6">
@@ -1572,192 +1641,41 @@ export default function Bills() {
             <FileText className="w-6 h-6 text-[#c4703f]" /> Tax Invoices
           </h1>
           <p className="text-[#6b7280] text-sm">
-            Create and print legal tax bills split with dynamic CGST, SGST, and
-            IGST.
+            Create and print legal tax bills split with dynamic CGST, SGST, and IGST.
           </p>
         </div>
         <Button
           onClick={openCreate}
-          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white font-semibold self-end sm:self-auto"
+          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white font-semibold self-end sm:self-auto gap-1.5"
         >
-          <Plus className="w-4 h-4 mr-1.5" /> New Bill
+          <Plus className="w-4 h-4" /> New Bill
         </Button>
       </div>
 
-      {/* Main Dashboard Grid */}
-      <Card className="border-none shadow-sm bg-white overflow-hidden rounded-xl">
-        <CardContent className="p-0">
-          {/* Filters Bar */}
-          <div className="p-4 border-b border-[#ebdcc5]/40 bg-[#fbfaf7] flex flex-col sm:flex-row gap-3 items-center justify-between">
-            <div className="relative w-full sm:max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-              <Input
-                placeholder="Search by Bill No, Buyer, GSTIN..."
-                value={table.search}
-                onChange={(e) => table.setSearch(e.target.value)}
-                className="pl-9 bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
-              />
-            </div>
-            <div className="text-xs text-gray-500 font-mono">
-              Total Invoices: {table.totalFiltered}
-            </div>
-          </div>
+      {/* Main Unified Table */}
+      <DataTable
+        title="Tax Invoice Register"
+        subtitle="Manage and print official GST invoices for CC buyers"
+        columns={billColumns}
+        data={billsData?.bills || []}
+        loading={billsLoading}
+        searchPlaceholder="Search bill number, buyer name, GSTIN..."
+      />
 
-          {/* Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#f0e8dc] text-[#1e2a4a] text-xs uppercase font-semibold">
-                  <SortableHeader
-                    label="Bill Number"
-                    sortKey="billNumber"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Date"
-                    sortKey="billDate"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Buyer Company"
-                    sortKey="buyerName"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="GSTIN"
-                    sortKey="buyerGst"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Invoice Total"
-                    sortKey="totalAmount"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                    align="right"
-                  />
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ebdcc5]/20 text-sm">
-                {billsLoading ? (
-                  <tr>
-                    <td colSpan={6} className="text-center py-8 text-gray-400">
-                      Loading bills from database...
-                    </td>
-                  </tr>
-                ) : table.filteredData.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center py-8 text-gray-400">
-                      No tax invoices generated yet. Click "New Bill" to create
-                      your first bill!
-                    </td>
-                  </tr>
-                ) : (
-                  table.filteredData.map((bill: any) => (
-                    <tr
-                      key={bill.id}
-                      className="hover:bg-[#fbf9f5] transition-colors"
-                    >
-                      <td className="py-3.5 px-4 font-semibold text-[#1e2a4a] font-mono">
-                        {bill.billNumber}
-                      </td>
-                      <td className="py-3.5 px-4 text-gray-600">
-                        {new Date(bill.billDate).toLocaleDateString("en-IN", {
-                          day: "2-digit",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </td>
-                      <td className="py-3.5 px-4 font-medium text-[#1e2a4a]">
-                        {bill.buyerName}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-xs text-gray-500">
-                        {bill.buyerGst || "N/A"}
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-black font-mono text-[#c4703f]">
-                        ₹
-                        {parseFloat(bill.totalAmount).toLocaleString("en-IN", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => openPrint(bill.id)}
-                            className="h-8 w-8 text-gray-500 hover:text-green-600 hover:bg-green-50"
-                            title="View / Print Tax Invoice"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => openEdit(bill)}
-                            className="h-8 w-8 text-gray-500 hover:text-[#c4703f] hover:bg-orange-50"
-                            title="Edit Invoice"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDelete(bill.id)}
-                            className="h-8 w-8 text-gray-500 hover:text-red-600 hover:bg-red-50"
-                            title="Delete Invoice"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination */}
-          {!table.isSearchActive && table.totalPages > 1 && (
-            <div className="p-4 border-t border-[#ebdcc5]/40 flex justify-between items-center bg-[#fbfaf7]">
-              <span className="text-xs text-gray-500">
-                Page {table.page} of {table.totalPages}
-              </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page - 1)}
-                  disabled={table.page === 1}
-                  className="h-8 px-2 border-[#dfd5c6]"
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page + 1)}
-                  disabled={table.page === table.totalPages}
-                  className="h-8 px-2 border-[#dfd5c6]"
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Delete Confirmation Dialog */}
+      <DeleteConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        entityName="Invoice"
+        itemIdentifier={deleteTarget?.billNumber}
+        warningMessage="Are you sure you want to delete this invoice? The linked sale transaction will be soft-deleted and an entry added to audit logs."
+        isPending={deleteMutation.isPending}
+        onConfirm={(reason) => {
+          if (deleteTarget) {
+            deleteMutation.mutate({ id: deleteTarget.id, reason });
+          }
+        }}
+      />
     </div>
   );
 }

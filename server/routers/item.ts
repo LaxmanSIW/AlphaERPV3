@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, publicQuery } from "../middleware";
 import { db } from "../db/engine";
-import { findAll, findById, insert, update, remove } from "../queries/connection";
+import { findById, insert, update, remove } from "../queries/connection";
 import type { Item } from "../queries/connection";
 
 export const itemRouter = createRouter({
@@ -99,12 +99,31 @@ export const itemRouter = createRouter({
     }),
 
   delete: publicQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input }) => {
+      const item = findById<Item>("items", input.id);
+      if (!item) throw new Error("Item not found");
+
+      if (item.name.trim().toLowerCase() === "trousers") {
+        throw new Error("Default system item 'Trousers' cannot be deleted.");
+      }
+
+      const reason = input.reason || "Item deleted by user";
       const success = remove<Item>("items", input.id);
       if (!success) throw new Error("Item not found");
 
-      return { message: "Item deleted successfully" };
+      insert<any>("auditLogs", {
+        tableName: "items",
+        recordId: input.id,
+        action: "DELETE",
+        oldValues: item,
+        newValues: null,
+        userId: "system",
+        reason,
+        createdAt: new Date().toISOString(),
+      });
+
+      return { message: "Item deleted and logged to audit trail" };
     }),
 
   detail: publicQuery

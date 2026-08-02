@@ -379,6 +379,29 @@ END;
 // Initialize Schema
 db.exec(SCHEMA_SQL);
 
+// Ensure default "Trousers" category & item exist and are linked
+(function initDefaultTrousersCategoryAndItem() {
+  try {
+    let cat = db.prepare(`SELECT id FROM itemCategories WHERE name = 'Trousers' LIMIT 1`).get() as any;
+    if (!cat) {
+      const info = db.prepare(`INSERT INTO itemCategories (name) VALUES ('Trousers')`).run();
+      cat = { id: info.lastInsertRowid };
+    }
+
+    let item = db.prepare(`SELECT id, categoryId FROM items WHERE name = 'Trousers' LIMIT 1`).get() as any;
+    if (!item) {
+      db.prepare(
+        `INSERT INTO items (categoryId, name, hsnCode, listPrice, unit, taxPercent)
+         VALUES (?, 'Trousers', '62034200', 0, 'Pcs.', 18)`
+      ).run(cat.id);
+    } else if (!item.categoryId) {
+      db.prepare(`UPDATE items SET categoryId = ? WHERE id = ?`).run(cat.id, item.id);
+    }
+  } catch (err) {
+    console.error("Error initializing default Trousers category/item:", err);
+  }
+})();
+
 // ─── Generic CRUD Operations ─────────────────────────────
 type TableName =
   | "users"
@@ -495,7 +518,7 @@ export function update<T extends { id: number }>(
   return findById(table, id);
 }
 
-export function remove<T extends { id: number }>(
+export function remove<_T = any>(
   table: TableName,
   id: number,
 ): boolean {
@@ -503,9 +526,9 @@ export function remove<T extends { id: number }>(
   return info.changes > 0;
 }
 
-export function count<T>(
+export function count(
   table: TableName,
-  predicate?: (row: T) => boolean,
+  predicate?: (row: any) => boolean,
 ): number {
   if (!predicate) {
     const row = db.prepare(`SELECT COUNT(*) as c FROM ${table}`).get() as {
@@ -513,11 +536,11 @@ export function count<T>(
     };
     return row.c;
   }
-  const rows = findAll<T & { id: number }>(table);
+  const rows = findAll<any>(table);
   return rows.filter(predicate).length;
 }
 
-export function resetNextId(table: TableName): number {
+export function resetNextId(_table?: TableName): number {
   return 0; // Not needed for SQLite AUTOINCREMENT
 }
 
@@ -535,20 +558,17 @@ export interface BillLineItemInput {
   amount: number;
 }
 
-export function createBillWithItems<
-  TTxn extends { id: number },
-  TBill extends { id: number },
->(
+export function createBillWithItems(
   transactionData: Record<string, any>,
   billData: Record<string, any>,
   lineItems: BillLineItemInput[],
-): { transaction: TTxn; bill: TBill } {
+): { transaction: any; bill: any } {
   const run = db.transaction(() => {
-    const transaction = insert<TTxn & Record<string, any>>(
+    const transaction = insert(
       "transactions",
       transactionData as any,
     );
-    const bill = insert<TBill & Record<string, any>>("bills", {
+    const bill = insert("bills", {
       ...billData,
       transactionId: transaction.id,
     } as any);
@@ -558,7 +578,7 @@ export function createBillWithItems<
     return { transaction, bill };
   });
 
-  return run() as { transaction: TTxn; bill: TBill };
+  return run() as { transaction: any; bill: any };
 }
 
 export function initializeSchema(db: ExecutableDb): void {

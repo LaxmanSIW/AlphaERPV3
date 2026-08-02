@@ -1,6 +1,6 @@
 import { INDIA_STATES } from "@/lib/states";
 import { useMemo, useState, useEffect } from "react";
-import { AlertTriangle, RefreshCw, BookOpen, Users, Building2, Landmark, ShieldCheck } from "lucide-react";
+import { AlertTriangle, RefreshCw, BookOpen, Users, Building2, Landmark } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -75,7 +75,7 @@ export default function Settings() {
     if (companyData && !initialized) {
       setCompName(companyData.companyName || "");
       setAddress(companyData.address || "");
-      setStateCode(companyData.stateCode || "");
+      setStateCode((companyData as any).stateCode || "");
       setPhone(companyData.phone || "");
       setEmail(companyData.email || "");
       setGst(companyData.gstNumber || "");

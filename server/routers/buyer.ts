@@ -155,19 +155,34 @@ export const buyerRouter = createRouter({
     }),
 
   delete: publicQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input }) => {
+      const buyer = findById<Buyer>("buyers", input.id);
+      if (!buyer) throw new Error("Buyer not found");
+
       const allTxs = findAll<Transaction>("transactions");
       const txCount = allTxs.filter(t => t.buyerId === input.id && !t.deleted).length;
 
       if (txCount > 0) {
-        throw new Error("Cannot delete buyer with existing transactions");
+        throw new Error("Cannot delete buyer with active transactions. Please archive associated transactions/bills first.");
       }
 
+      const reason = input.reason || "Buyer deleted by user";
       const success = remove<Buyer>("buyers", input.id);
       if (!success) throw new Error("Buyer not found");
 
-      return { message: "Buyer deleted successfully" };
+      insert<any>("auditLogs", {
+        tableName: "buyers",
+        recordId: input.id,
+        action: "DELETE",
+        oldValues: buyer,
+        newValues: null,
+        userId: "system",
+        reason,
+        createdAt: new Date().toISOString(),
+      });
+
+      return { message: "Buyer deleted and logged to audit trail" };
     }),
 
   detail: publicQuery

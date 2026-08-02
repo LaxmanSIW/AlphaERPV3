@@ -17,8 +17,7 @@
  * dataset for development/testing.
  */
 
-import { insert, db } from "./engine";
-import type { Buyer, Transaction, Company, Item, Bill } from "./types";
+import { db } from "./engine";
 
 const DB_PATH = process.env.DB_PATH || 'app.db';
 

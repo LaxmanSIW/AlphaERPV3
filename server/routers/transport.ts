@@ -90,12 +90,27 @@ export const transportRouter = createRouter({
     }),
 
   delete: publicQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input }) => {
-      const success = remove<Transport>("transports", input.id);
-      if (!success) throw new Error("Transport not found");
+      const transport = findById<Transport>("transports", input.id);
+      if (!transport) throw new Error("Transport agency not found");
 
-      return { message: "Transport deleted successfully" };
+      const reason = input.reason || "Transport agency deleted by user";
+      const success = remove<Transport>("transports", input.id);
+      if (!success) throw new Error("Transport agency not found");
+
+      insert<any>("auditLogs", {
+        tableName: "transports",
+        recordId: input.id,
+        action: "DELETE",
+        oldValues: transport,
+        newValues: null,
+        userId: "system",
+        reason,
+        createdAt: new Date().toISOString(),
+      });
+
+      return { message: "Transport agency deleted and logged to audit trail" };
     }),
 
   detail: publicQuery

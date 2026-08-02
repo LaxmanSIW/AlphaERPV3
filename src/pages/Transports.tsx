@@ -1,14 +1,13 @@
 import { useState } from "react";
-import { Plus, Search, Pencil, Trash2, Truck } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Plus, Pencil, Trash2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { trpc } from "@/providers/trpc";
 import { useToast } from "@/hooks/use-toast";
-import { useTableState } from "@/hooks/useTableState";
-import { SortableHeader } from "@/components/SortableHeader";
+import { DataTable, type ColumnDef } from "@/components/ui/data-table";
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 
 interface TransportFormData {
   name: string;
@@ -28,15 +27,10 @@ export default function Transports() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<TransportFormData>({ ...emptyForm });
 
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+
   const utils = trpc.useUtils();
   const { data, isLoading } = trpc.transport.list.useQuery();
-
-  const table = useTableState({
-    data: data?.transports || [],
-    searchFields: ["name", "phone", "vehicleNumber"],
-    defaultSortKey: "name",
-    defaultSortDirection: "asc",
-  });
 
   const createMutation = trpc.transport.create.useMutation({
     onSuccess: () => {
@@ -62,7 +56,8 @@ export default function Transports() {
   const deleteMutation = trpc.transport.delete.useMutation({
     onSuccess: () => {
       utils.transport.list.invalidate();
-      toast({ title: "Success", description: "Transport agency deleted successfully" });
+      toast({ title: "Success", description: "Transport agency deleted and logged to audit trail" });
+      setDeleteTarget(null);
     },
     onError: (err) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -97,11 +92,65 @@ export default function Transports() {
     }
   };
 
-  const handleDelete = (id: number) => {
-    if (confirm("Are you sure you want to delete this transport agency?")) {
-      deleteMutation.mutate({ id });
-    }
-  };
+  const columns: ColumnDef<any>[] = [
+    {
+      key: "name",
+      label: "Transport Name",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-semibold text-[#1e2a4a] text-sm">{row.name}</span>
+      ),
+    },
+    {
+      key: "phone",
+      label: "Phone / Contact",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-mono text-xs text-slate-600">{row.phone || "—"}</span>
+      ),
+    },
+    {
+      key: "vehicleNumber",
+      label: "Vehicle Number",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-mono uppercase text-xs text-slate-600">{row.vehicleNumber || "—"}</span>
+      ),
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      filterable: false,
+      headerClassName: "text-right",
+      className: "text-right",
+      render: (row) => (
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openEdit(row)}
+            className="h-8 w-8 text-slate-500 hover:text-[#c4703f] hover:bg-orange-50"
+            title="Edit Transport"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setDeleteTarget(row)}
+            className="h-8 w-8 text-slate-500 hover:text-red-600 hover:bg-red-50"
+            title="Delete Transport"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -119,138 +168,21 @@ export default function Transports() {
             setForm({ ...emptyForm });
             setModalOpen(true);
           }}
-          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white self-end sm:self-auto"
+          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white self-end sm:self-auto gap-1.5"
         >
-          <Plus className="w-4 h-4 mr-1.5" /> New Transport
+          <Plus className="w-4 h-4" /> New Transport
         </Button>
       </div>
 
-      {/* Main Card */}
-      <Card className="border-none shadow-sm bg-white overflow-hidden rounded-xl">
-        <CardContent className="p-0">
-          {/* Filters Bar */}
-          <div className="p-4 border-b border-[#ebdcc5]/40 bg-[#fbfaf7] flex flex-col sm:flex-row gap-3 items-center justify-between">
-            <div className="relative w-full sm:max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-              <Input
-                placeholder="Search transport or vehicle..."
-                value={table.search}
-                onChange={(e) => table.setSearch(e.target.value)}
-                className="pl-9 bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
-              />
-            </div>
-            <div className="text-xs text-gray-500 font-mono">
-              Total Transports: {table.totalFiltered}
-            </div>
-          </div>
-
-          {/* Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#f0e8dc] text-[#1e2a4a] text-xs uppercase font-semibold">
-                  <SortableHeader
-                    label="Transport Name"
-                    sortKey="name"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Phone / Contact"
-                    sortKey="phone"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Vehicle Number"
-                    sortKey="vehicleNumber"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ebdcc5]/20 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={4} className="text-center py-8 text-gray-400">
-                      Loading transports from database...
-                    </td>
-                  </tr>
-                ) : table.filteredData.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="text-center py-8 text-gray-400">
-                      No transports found.
-                    </td>
-                  </tr>
-                ) : (
-                  table.filteredData.map((item: any) => (
-                    <tr key={item.id} className="hover:bg-[#fbf9f5] transition-colors">
-                      <td className="py-3.5 px-4 font-medium text-[#1e2a4a]">{item.name}</td>
-                      <td className="py-3.5 px-4 text-gray-600 font-mono">{item.phone || "—"}</td>
-                      <td className="py-3.5 px-4 text-gray-600 font-mono uppercase">{item.vehicleNumber || "—"}</td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => openEdit(item)}
-                            className="h-8 w-8 text-gray-500 hover:text-[#c4703f] hover:bg-orange-50"
-                            title="Edit Transport"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDelete(item.id)}
-                            className="h-8 w-8 text-gray-500 hover:text-red-600 hover:bg-red-50"
-                            title="Delete Transport"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination */}
-          {!table.isSearchActive && table.totalPages > 1 && (
-            <div className="p-4 border-t border-[#ebdcc5]/40 flex justify-between items-center bg-[#fbfaf7]">
-              <span className="text-xs text-gray-500">
-                Page {table.page} of {table.totalPages}
-              </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page - 1)}
-                  disabled={table.page === 1}
-                  className="h-8 px-2 border-[#dfd5c6]"
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page + 1)}
-                  disabled={table.page === table.totalPages}
-                  className="h-8 px-2 border-[#dfd5c6]"
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Main Unified Table */}
+      <DataTable
+        title="Transport Agencies"
+        subtitle="Manage transport agencies and vehicle details"
+        columns={columns}
+        data={data?.transports || []}
+        loading={isLoading}
+        searchPlaceholder="Search transport or vehicle..."
+      />
 
       {/* Transport Create/Edit Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
@@ -316,6 +248,21 @@ export default function Transports() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <DeleteConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        entityName="Transport Agency"
+        itemIdentifier={deleteTarget?.name}
+        warningMessage="Are you sure you want to delete this transport agency? Invoices linked to this transport will remain unaffected."
+        isPending={deleteMutation.isPending}
+        onConfirm={(reason) => {
+          if (deleteTarget) {
+            deleteMutation.mutate({ id: deleteTarget.id, reason });
+          }
+        }}
+      />
     </div>
   );
 }

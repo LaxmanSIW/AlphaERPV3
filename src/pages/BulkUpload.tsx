@@ -59,7 +59,7 @@ export default function BulkUpload() {
     onSuccess: (result) => {
       setImportResult(result);
       utils.transaction.list.invalidate();
-      utils.dashboard.stats.invalidate();
+      utils.dashboard.invalidate();
       utils.buyer.list.invalidate();
       toast({
         title: "Import Complete",

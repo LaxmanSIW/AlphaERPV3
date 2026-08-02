@@ -72,12 +72,26 @@ export const categoryRouter = createRouter({
     }),
 
   delete: publicQuery
-    .input(z.object({ id: z.number() }))
+    .input(z.object({ id: z.number(), reason: z.string().optional() }))
     .mutation(async ({ input }) => {
-      // The schema has ON DELETE SET NULL for items.categoryId, so it's safe to delete
+      const category = db.prepare(`SELECT * FROM itemCategories WHERE id = ?`).get(input.id) as any;
+      if (!category) throw new Error("Category not found");
+
+      const reason = input.reason || "Category deleted by user";
       const success = remove("itemCategories", input.id);
       if (!success) throw new Error("Category not found");
 
-      return { message: "Category deleted successfully" };
+      insert<any>("auditLogs", {
+        tableName: "itemCategories",
+        recordId: input.id,
+        action: "DELETE",
+        oldValues: category,
+        newValues: null,
+        userId: "system",
+        reason,
+        createdAt: new Date().toISOString(),
+      });
+
+      return { message: "Category deleted and logged to audit trail" };
     }),
 });

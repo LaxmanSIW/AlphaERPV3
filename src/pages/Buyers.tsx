@@ -3,17 +3,14 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams } from "react-router";
 import {
   Plus,
-  Search,
   Pencil,
   Trash2,
   FileText,
   Shield,
-  ChevronLeft,
-  ChevronRight,
   Download,
   X,
-  } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+  Users,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -21,8 +18,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { trpc } from "@/providers/trpc";
 import { useToast } from "@/hooks/use-toast";
-import { useTableState } from "@/hooks/useTableState";
-import { SortableHeader } from "@/components/SortableHeader";
+import { DataTable, type ColumnDef } from "@/components/ui/data-table";
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 
 interface BuyerFormData {
   companyName: string;
@@ -61,10 +58,10 @@ function RiskBadge({ score, level }: { score: number; level: string }) {
 
   return (
     <div className="flex items-center justify-center gap-1.5">
-      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold font-mono ${getColors()}`}>
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold font-mono ${getColors()}`}>
         {score}
       </span>
-      {level === "Low" && <Shield className="w-4 h-4 text-green-500" />}
+      {level === "Low" && <Shield className="w-3.5 h-3.5 text-green-500" />}
     </div>
   );
 }
@@ -78,26 +75,15 @@ export default function Buyers() {
   const [statementOpen, setStatementOpen] = useState(false);
   const [statementBuyerId, setStatementBuyerId] = useState<number | null>(null);
   const [panelWidth, setPanelWidth] = useState(600);
-  
-  
-  
-  const isResizing = useRef(false);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
 
+  const isResizing = useRef(false);
   const utils = trpc.useUtils();
 
   const { data: apiData, isLoading } = trpc.buyer.list.useQuery({});
-
   const { data: transportsData } = trpc.transport.list.useQuery();
   const transports = transportsData?.transports || [];
-
   const { data: riskData } = trpc.buyer.riskAnalysis.useQuery({});
-
-  const table = useTableState({
-    data: (apiData?.items as any[]) || [],
-    searchFields: ["companyName", "contactPerson", "phone", "gstNumber", "city", "state"],
-    defaultSortKey: "companyName",
-    defaultSortDirection: "asc",
-  });
 
   const createMutation = trpc.buyer.create.useMutation({
     onSuccess: () => {
@@ -123,11 +109,11 @@ export default function Buyers() {
   const deleteMutation = trpc.buyer.delete.useMutation({
     onSuccess: () => {
       utils.buyer.list.invalidate();
-      toast({ title: "Success", description: "Buyer deleted successfully" });
+      toast({ title: "Success", description: "Buyer deleted and logged to audit trail" });
+      setDeleteTarget(null);
     },
     onError: (err) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
-
 
   const openEdit = (buyer: any) => {
     setEditingId(buyer.id);
@@ -200,209 +186,212 @@ export default function Buyers() {
     }
   }, [searchParams]);
 
-  // Bulk upload parsing
-  ;
-
   const formatCurrency = (amount: string | number) => {
     const val = typeof amount === "string" ? parseFloat(amount) : amount;
     return `₹ ${val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
+
+  const columns: ColumnDef<any>[] = [
+    {
+      key: "id",
+      label: "ID",
+      sortable: true,
+      width: "60px",
+      render: (row) => <span className="font-mono text-xs text-slate-500">#{row.id}</span>,
+    },
+    {
+      key: "companyName",
+      label: "Company Name",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-semibold text-[#1e2a4a] text-sm">{row.companyName}</span>,
+    },
+    {
+      key: "contactPerson",
+      label: "Contact Person",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="text-slate-600 text-xs">{row.contactPerson || "—"}</span>,
+    },
+    {
+      key: "phone",
+      label: "Phone",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-mono text-xs text-slate-600">{row.phone || "—"}</span>,
+    },
+    {
+      key: "gstNumber",
+      label: "GSTIN",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-mono text-xs text-slate-600">{row.gstNumber || "—"}</span>,
+    },
+    {
+      key: "city",
+      label: "City / State",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="text-xs text-slate-600">
+          {row.city ? `${row.city}${row.state ? `, ${row.state}` : ""}` : row.state || "—"}
+        </span>
+      ),
+    },
+    {
+      key: "creditLimit",
+      label: "Credit Limit",
+      sortable: true,
+      className: "text-right",
+      headerClassName: "text-right",
+      render: (row) => <span className="font-mono text-xs text-slate-700">{formatCurrency(row.creditLimit)}</span>,
+    },
+    {
+      key: "outstanding",
+      label: "Outstanding",
+      sortable: true,
+      className: "text-right",
+      headerClassName: "text-right",
+      render: (row) => (
+        <span className="font-mono text-xs font-semibold text-red-600">
+          {formatCurrency(row.outstanding || 0)}
+        </span>
+      ),
+    },
+    {
+      key: "totalParcels",
+      label: "Parcels",
+      sortable: true,
+      className: "text-center",
+      headerClassName: "text-center",
+      render: (row) => (
+        <span className="font-mono text-xs font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+          {row.totalParcels || 0}
+        </span>
+      ),
+    },
+    {
+      key: "riskScore",
+      label: "Risk Score",
+      sortable: true,
+      className: "text-center",
+      headerClassName: "text-center",
+      render: (row) => {
+        const risk = riskData?.find((r: any) => r.buyer.id === row.id);
+        return risk ? <RiskBadge score={risk.riskScore} level={risk.riskLevel} /> : <span className="text-xs text-slate-400">—</span>;
+      },
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      filterable: false,
+      headerClassName: "text-center",
+      className: "text-center",
+      render: (row) => (
+        <div className="flex items-center justify-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => viewStatement(row.id)}
+            className="h-8 w-8 text-blue-600 hover:bg-blue-50"
+            title="View Statement Ledger"
+          >
+            <FileText className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openEdit(row)}
+            className="h-8 w-8 text-slate-500 hover:text-[#c4703f] hover:bg-orange-50"
+            title="Edit Buyer"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setDeleteTarget(row)}
+            className="h-8 w-8 text-slate-500 hover:text-red-600 hover:bg-red-50"
+            title="Delete Buyer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-6 relative">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-[#1e2a4a]">Buyers</h1>
-          <p className="text-sm text-[#3d4f6f] mt-1">Manage buyer accounts</p>
+          <h1 className="text-2xl font-bold text-[#1e2a4a] flex items-center gap-2">
+            <Users className="w-6 h-6 text-[#c4703f]" /> Buyers & Customer Directory
+          </h1>
+          <p className="text-[#6b7280] text-sm">Manage wholesaler buyers, credit limits, ledgers, and shipping details.</p>
         </div>
-        <div className="flex items-center gap-2">
-          
-          <Button
-            onClick={() => {
-              setEditingId(null);
-              setForm({ ...emptyForm });
-              setModalOpen(true);
-            }}
-            className="bg-[#c4703f] hover:bg-[#a85d32] text-white"
-          >
-            <Plus className="w-4 h-4 mr-1" />
-            Add Buyer
-          </Button>
-        </div>
+        <Button
+          onClick={() => {
+            setEditingId(null);
+            setForm({ ...emptyForm });
+            setModalOpen(true);
+          }}
+          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white gap-1.5 self-end sm:self-auto"
+        >
+          <Plus className="w-4 h-4" /> Add Buyer
+        </Button>
       </div>
 
-      {/* Search */}
-      <div className="relative max-w-[400px]">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#3d4f6f]" />
-        <Input
-          placeholder="Search buyers (name, contact, phone, GST, city, state)..."
-          value={table.search}
-          onChange={(e) => table.setSearch(e.target.value)}
-          className="pl-9 bg-white border-[#d9cfc0]"
-        />
-      </div>
-
-      {/* Search info */}
-      {table.isSearchActive && (
-        <div className="text-sm text-[#3d4f6f] bg-blue-50 px-3 py-2 rounded-md">
-          Showing {table.totalFiltered} matching results (search active — no pagination)
-        </div>
-      )}
-
-      {/* Table */}
-      <Card className="border-[#d9cfc0] bg-white">
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="bg-[#f5f0e8] border-b border-[#e8e0d4] text-xs text-[#3d4f6f] uppercase tracking-wider">
-                  <SortableHeader label="ID" sortKey="id" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} className="w-14" />
-                  <SortableHeader label="Company" sortKey="companyName" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Contact" sortKey="contactPerson" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Phone" sortKey="phone" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="GST" sortKey="gstNumber" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="City" sortKey="city" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="State" sortKey="state" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Credit Limit" sortKey="creditLimit" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Outstanding" sortKey="outstanding" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Total Parcels" sortKey="totalParcels" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="center" className="w-24" />
-                  <SortableHeader label="Risk" sortKey="riskScore" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="center" className="w-24" />
-                  <th className="py-3 px-4 font-semibold text-center w-28">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
-                  Array.from({ length: 5 }).map((_, i) => (
-                    <tr key={i} className="border-b border-[#f5f0e8]">
-                      {Array.from({ length: 12 }).map((_, j) => (
-                        <td key={j} className="py-3 px-4">
-                          <div className="h-4 bg-[#e8e0d4] rounded animate-pulse" />
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                ) : (
-                  table.filteredData.map((buyer: any) => {
-                    const risk = riskData?.find((r: any) => r.buyer.id === buyer.id);
-                    return (
-                      <tr key={buyer.id} className="border-b border-[#f5f0e8] hover:bg-[#f5f0e8]/50 transition-colors">
-                        <td className="py-3 px-4 text-sm font-mono text-[#3d4f6f]">#{buyer.id}</td>
-                        <td className="py-3 px-4 text-sm font-medium text-[#1e2a4a]">{buyer.companyName}</td>
-                        <td className="py-3 px-4 text-sm text-[#3d4f6f]">{buyer.contactPerson || "-"}</td>
-                        <td className="py-3 px-4 text-sm text-[#3d4f6f] font-mono">{buyer.phone || "-"}</td>
-                        <td className="py-3 px-4 text-sm text-[#3d4f6f] font-mono">{buyer.gstNumber || "-"}</td>
-                        <td className="py-3 px-4 text-sm text-[#3d4f6f]">{buyer.city || "-"}</td>
-                        <td className="py-3 px-4 text-sm text-[#3d4f6f]">{buyer.state || "-"}</td>
-                        <td className="py-3 px-4 text-sm text-right font-mono">
-                          {formatCurrency(buyer.creditLimit)}
-                        </td>
-                        <td className="py-3 px-4 text-sm text-right font-mono font-semibold text-red-600">
-                          {formatCurrency((buyer as any).outstanding || 0)}
-                        </td>
-                        <td className="py-3 px-4 text-sm font-bold text-center text-orange-700 font-mono">
-                          {buyer.totalParcels || 0}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          {risk ? (
-                            <RiskBadge score={risk.riskScore} level={risk.riskLevel} />
-                          ) : (
-                            <span className="text-xs text-[#3d4f6f]">-</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex items-center justify-center gap-1">
-                            <button onClick={() => viewStatement(buyer.id)} className="p-1.5 rounded hover:bg-blue-50 transition-colors" title="View Statement">
-                              <FileText className="w-4 h-4 text-blue-500" />
-                            </button>
-                            <button onClick={() => openEdit(buyer)} className="p-1.5 rounded hover:bg-[#f5f0e8] transition-colors" title="Edit">
-                              <Pencil className="w-4 h-4 text-[#3d4f6f]" />
-                            </button>
-                            <button
-                              onClick={() => {
-                                if (confirm("Delete this buyer? Only buyers with no transactions can be deleted.")) {
-                                  deleteMutation.mutate({ id: buyer.id });
-                                }
-                              }}
-                              className="p-1.5 rounded hover:bg-red-50 transition-colors"
-                              title="Delete"
-                            >
-                              <Trash2 className="w-4 h-4 text-red-500" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-                {!isLoading && table.filteredData.length === 0 && (
-                  <tr>
-                    <td colSpan={12} className="py-8 text-center text-sm text-[#3d4f6f]">
-                      {table.search ? "No matching buyers found" : "No buyers found"}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination - only show when no search */}
-          {!table.isSearchActive && table.totalPages > 1 && (
-            <div className="flex items-center justify-between px-4 py-3 border-t border-[#e8e0d4]">
-              <p className="text-sm text-[#3d4f6f]">
-                Page {table.page} of {table.totalPages} ({apiData?.total || 0} total)
-              </p>
-              <div className="flex items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => table.setPage(table.page - 1)} disabled={table.page <= 1} className="border-[#d9cfc0] h-8 w-8 p-0">
-                  <ChevronLeft className="w-4 h-4" />
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => table.setPage(table.page + 1)} disabled={table.page >= table.totalPages} className="border-[#d9cfc0] h-8 w-8 p-0">
-                  <ChevronRight className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Main Unified Table */}
+      <DataTable
+        title="Buyer Directory & Ledger Summary"
+        subtitle="Full buyer accounts, current due balances, parcel counts, and risk scores"
+        columns={columns}
+        data={apiData?.items || []}
+        loading={isLoading}
+        searchPlaceholder="Search buyer, phone, GSTIN, city, state..."
+      />
 
       {/* Create/Edit Modal */}
       {modalOpen && (
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto bg-[#fbfaf7]">
             <DialogHeader>
-              <DialogTitle className="text-lg text-[#1e2a4a]">
-                {editingId ? "Edit Buyer" : "Add Buyer"}
+              <DialogTitle className="text-xl font-bold text-[#1e2a4a]">
+                {editingId ? "Edit Buyer Account" : "Add New Buyer"}
               </DialogTitle>
             </DialogHeader>
-            <div className="space-y-4 pt-4">
-              <div className="space-y-2">
-                <Label className="text-[#1e2a4a]">Company Name *</Label>
-                <Input value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} placeholder="Enter company name" className="bg-[#f5f0e8] border-[#d9cfc0]" />
+            <div className="space-y-4 pt-2">
+              <div className="space-y-1.5">
+                <Label className="text-[#1e2a4a]">Company / Firm Name *</Label>
+                <Input value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} placeholder="e.g. Gupta Hosiery Pvt Ltd" className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]" />
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Contact Person</Label>
-                  <Input value={form.contactPerson} onChange={(e) => setForm({ ...form, contactPerson: e.target.value })} placeholder="Contact name" className="bg-[#f5f0e8] border-[#d9cfc0]" />
+                  <Input value={form.contactPerson} onChange={(e) => setForm({ ...form, contactPerson: e.target.value })} placeholder="Contact name" className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]" />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Phone</Label>
-                  <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Phone number" className="bg-[#f5f0e8] border-[#d9cfc0] font-mono" />
+                  <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Phone number" className="bg-white border-[#dfd5c6] font-mono focus-visible:ring-[#c4703f]" />
                 </div>
               </div>
-              <div className="space-y-2">
-                <Label className="text-[#1e2a4a]">GST Number</Label>
-                <Input value={form.gstNumber} onChange={(e) => setForm({ ...form, gstNumber: e.target.value })} placeholder="15-character GSTIN" className="bg-[#f5f0e8] border-[#d9cfc0] font-mono" />
+              <div className="space-y-1.5">
+                <Label className="text-[#1e2a4a]">GST Number (GSTIN)</Label>
+                <Input value={form.gstNumber} onChange={(e) => setForm({ ...form, gstNumber: e.target.value })} placeholder="15-character GSTIN" className="bg-white border-[#dfd5c6] font-mono uppercase focus-visible:ring-[#c4703f]" />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <Label className="text-[#1e2a4a]">Address</Label>
-                <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street address" className="bg-[#f5f0e8] border-[#d9cfc0]" />
+                <Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} placeholder="Street address / market" className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]" />
               </div>
-              <div className="grid grid-cols-3 gap-4">
-                <div className="space-y-2">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">City</Label>
-                  <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="City" className="bg-[#f5f0e8] border-[#d9cfc0]" />
+                  <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="City" className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]" />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">State</Label>
                   <select
                     value={form.stateCode || ""}
@@ -413,7 +402,7 @@ export default function Buyers() {
                         setForm({ ...form, stateCode: s.code, state: s.name });
                       }
                     }}
-                    className="flex h-9 w-full rounded-md border border-[#d9cfc0] bg-[#f5f0e8] px-3 py-1 text-sm focus:border-[#c4703f] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4703f]"
+                    className="flex h-9 w-full rounded-md border border-[#dfd5c6] bg-white px-3 py-1 text-sm focus:border-[#c4703f] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c4703f]"
                   >
                     <option value="" disabled>Select State</option>
                     {INDIA_STATES.map((s) => (
@@ -421,16 +410,16 @@ export default function Buyers() {
                     ))}
                   </select>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">State Code</Label>
-                  <Input value={form.stateCode} readOnly placeholder="Code" className="bg-[#f5f0e8] border-[#d9cfc0] font-mono opacity-70" />
+                  <Input value={form.stateCode} readOnly placeholder="Code" className="bg-[#f0e8dc] border-[#dfd5c6] font-mono opacity-80" />
                 </div>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <Label className="text-[#1e2a4a]">Credit Limit (₹)</Label>
-                <Input type="number" value={form.creditLimit || ""} onChange={(e) => setForm({ ...form, creditLimit: parseFloat(e.target.value) || 0 })} placeholder="0.00" className="bg-[#f5f0e8] border-[#d9cfc0] text-right font-mono" />
+                <Input type="number" value={form.creditLimit || ""} onChange={(e) => setForm({ ...form, creditLimit: parseFloat(e.target.value) || 0 })} placeholder="0.00" className="bg-white border-[#dfd5c6] text-right font-mono focus-visible:ring-[#c4703f]" />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <Label className="text-[#1e2a4a]">Default Transport</Label>
                 <Select
                   value={form.defaultTransportId ? String(form.defaultTransportId) : "NA"}
@@ -448,7 +437,7 @@ export default function Buyers() {
                     }
                   }}
                 >
-                  <SelectTrigger className="bg-[#f5f0e8] border-[#d9cfc0] w-full text-left">
+                  <SelectTrigger className="bg-white border-[#dfd5c6] w-full text-left">
                     <SelectValue placeholder="Select default transport" />
                   </SelectTrigger>
                   <SelectContent className="bg-white">
@@ -461,16 +450,31 @@ export default function Buyers() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex gap-3 pt-2">
-                <Button onClick={handleSave} disabled={createMutation.isPending || updateMutation.isPending} className="flex-1 bg-[#c4703f] hover:bg-[#a85d32] text-white">
-                  {editingId ? "Update" : "Save"}
+              <div className="flex gap-3 pt-4 border-t border-gray-100">
+                <Button variant="outline" onClick={() => { setModalOpen(false); setEditingId(null); }} className="border-[#dfd5c6]">Cancel</Button>
+                <Button onClick={handleSave} disabled={createMutation.isPending || updateMutation.isPending} className="flex-1 bg-[#c4703f] hover:bg-[#b05e2f] text-white">
+                  {editingId ? "Update Buyer" : "Save Buyer"}
                 </Button>
-                <Button variant="outline" onClick={() => { setModalOpen(false); setEditingId(null); }} className="border-[#d9cfc0]">Cancel</Button>
               </div>
             </div>
           </DialogContent>
         </Dialog>
       )}
+
+      {/* Delete Confirmation Dialog */}
+      <DeleteConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        entityName="Buyer"
+        itemIdentifier={deleteTarget?.companyName}
+        warningMessage="Are you sure you want to delete this buyer account? Only buyers with no active transactions or open balance can be deleted."
+        isPending={deleteMutation.isPending}
+        onConfirm={(reason) => {
+          if (deleteTarget) {
+            deleteMutation.mutate({ id: deleteTarget.id, reason });
+          }
+        }}
+      />
 
       {/* Statement Side Panel */}
       {statementOpen && statementBuyerId && (
@@ -485,7 +489,7 @@ export default function Buyers() {
   );
 }
 
-// ─── Buyer Statement Panel (Resizable Side Panel) ───────────
+// ─── Buyer Statement Panel ───────────
 function BuyerStatementPanel({
   buyerId,
   onClose,
@@ -521,7 +525,6 @@ function BuyerStatementPanel({
 
   const exportPDF = () => {
     if (!statement) return;
-    // Use browser print to PDF
     const printWindow = window.open("", "_blank");
     if (!printWindow) return;
 

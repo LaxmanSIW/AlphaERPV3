@@ -1,24 +1,20 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   Plus,
-  Search,
   Pencil,
   Trash2,
-  ChevronLeft,
-  ChevronRight,
-  AlertCircle,
   Save,
   FileText,
+  BookOpen,
 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { trpc } from "@/providers/trpc";
 import { useToast } from "@/hooks/use-toast";
-import { useTableState } from "@/hooks/useTableState";
-import { SortableHeader } from "@/components/SortableHeader";
+import { DataTable, type ColumnDef } from "@/components/ui/data-table";
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 
 interface TransactionFormData {
   buyerId: number;
@@ -75,7 +71,7 @@ function SmartDateInput({
       onChange={(e) => setLocalValue(e.target.value)}
       onBlur={handleBlur}
       placeholder={placeholder || "DD/MM/YYYY"}
-      className="bg-[#f5f0e8] border-[#d9cfc0] focus:border-[#c4703f] focus:ring-[#c4703f]/15"
+      className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
     />
   );
 }
@@ -103,36 +99,27 @@ function parseSmartDate(dateStr: string): string | null {
 
 export default function Transactions() {
   const { toast } = useToast();
-  const [bookType, setBookType] = useState<"ALL" | "CC" | "CS">("ALL");
-  const [txType, setTxType] = useState<"ALL" | "sale" | "payment">("ALL");
+  const [bookTypeFilter, setBookTypeFilter] = useState<"ALL" | "CC" | "CS">("ALL");
+  const [txTypeFilter, setTxTypeFilter] = useState<"ALL" | "sale" | "payment">("ALL");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<TransactionFormData>({ ...emptyForm });
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [deleteReason, setDeleteReason] = useState("");
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
 
   const utils = trpc.useUtils();
 
   const { data: apiData, isLoading } = trpc.transaction.list.useQuery({
-    bookType: bookType as any,
-    transactionType: txType as any,
+    bookType: bookTypeFilter as any,
+    transactionType: txTypeFilter as any,
   });
 
   const { data: buyersList } = trpc.buyer.list.useQuery({});
 
-  const table = useTableState({
-    data: (apiData?.items as any[]) || [],
-    searchFields: ["companyName", "checkNumber", "billNumber"],
-    defaultSortKey: "transactionDate",
-    defaultSortDirection: "desc",
-  });
-
   const createMutation = trpc.transaction.create.useMutation({
     onSuccess: () => {
       utils.transaction.list.invalidate();
-      utils.dashboard.stats.invalidate();
-      toast({ title: "Success", description: "Transaction created successfully" });
+      utils.dashboard.invalidate();
+      toast({ title: "Success", description: "Transaction recorded successfully" });
       setModalOpen(false);
       setForm({ ...emptyForm });
     },
@@ -142,7 +129,7 @@ export default function Transactions() {
   const updateMutation = trpc.transaction.update.useMutation({
     onSuccess: () => {
       utils.transaction.list.invalidate();
-      utils.dashboard.stats.invalidate();
+      utils.dashboard.invalidate();
       toast({ title: "Success", description: "Transaction updated successfully" });
       setModalOpen(false);
       setEditingId(null);
@@ -154,53 +141,34 @@ export default function Transactions() {
   const deleteMutation = trpc.transaction.delete.useMutation({
     onSuccess: () => {
       utils.transaction.list.invalidate();
-      utils.dashboard.stats.invalidate();
+      utils.dashboard.invalidate();
       toast({ title: "Success", description: "Transaction archived successfully" });
-      setDeleteModalOpen(false);
-      setDeleteReason("");
-      setDeletingId(null);
+      setDeleteTarget(null);
     },
     onError: (err) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
-  // Keyboard shortcuts
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && (e.key === "n" || e.key === "N")) {
-        e.preventDefault();
-        setEditingId(null);
-        setForm({ ...emptyForm, transactionDate: new Date().toLocaleDateString("en-IN").replace(/\//g, "/") });
-        setModalOpen(true);
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
-
-  // --- NEW DISABLE LOGIC ---
   // Enable Check Number ONLY for: Payment + CC
   const isCheckNumberDisabled = !(form.transactionType === "payment" && form.bookType === "CC");
   
-  // Disable Include in Reporting for: Any Payment OR Sale + CC (Driven from Bill)
+  // Disable Include in Reporting for: Any Payment OR Sale + CC
   const isReportingDisabled = form.transactionType === "payment" || (form.transactionType === "sale" && form.bookType === "CC");
   
-  // Determine the actual checkbox value to show (forced true for Sale+CC, forced false for Payment)
   const reportingCheckboxValue = isReportingDisabled 
     ? (form.transactionType === "sale" && form.bookType === "CC") 
     : form.includeInReporting;
 
   const handleSave = useCallback(() => {
     if (!form.buyerId || form.amount <= 0) {
-      toast({ title: "Validation Error", description: "Please fill in all required fields", variant: "destructive" });
+      toast({ title: "Validation Error", description: "Please select a buyer and valid amount", variant: "destructive" });
       return;
     }
     const isPayment = form.transactionType === "payment";
     const qty = isPayment ? 0 : form.totalQuantity;
     
-    // Clean payload based on disabled fields
     const checkNum = isCheckNumberDisabled ? "" : form.checkNumber;
     const includeRep = isReportingDisabled 
-      ? (form.transactionType === "sale" && form.bookType === "CC") // true if Sale+CC
+      ? (form.transactionType === "sale" && form.bookType === "CC")
       : form.includeInReporting;
 
     if (editingId) {
@@ -231,19 +199,6 @@ export default function Transactions() {
     }
   }, [form, editingId, createMutation, updateMutation, toast, isCheckNumberDisabled, isReportingDisabled]);
 
-  // Form keyboard shortcut (Ctrl+S)
-  useEffect(() => {
-    if (!modalOpen) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && (e.key === "s" || e.key === "S")) {
-        e.preventDefault();
-        handleSave();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [modalOpen, handleSave]);
-
   const openEdit = (tx: any) => {
     setEditingId(tx.id);
     setForm({
@@ -261,18 +216,11 @@ export default function Transactions() {
     setModalOpen(true);
   };
 
-  const openDelete = (id: number) => {
-    setDeletingId(id);
-    setDeleteReason("");
-    setDeleteModalOpen(true);
-  };
-
   const formatCurrency = (amount: string | number) => {
     const val = typeof amount === "string" ? parseFloat(amount) : amount;
     return `₹ ${val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
-  // Helper to handle form state changes when buttons are clicked
   const handleBookTypeChange = (bt: "CC" | "CS") => {
     const checkDisabled = !(form.transactionType === "payment" && bt === "CC");
     const repDisabled = form.transactionType === "payment" || (form.transactionType === "sale" && bt === "CC");
@@ -296,223 +244,254 @@ export default function Transactions() {
     });
   };
 
+  const columns: ColumnDef<any>[] = [
+    {
+      key: "id",
+      label: "ID",
+      sortable: true,
+      width: "60px",
+      render: (row) => <span className="font-mono text-xs text-slate-500">#{row.id}</span>,
+    },
+    {
+      key: "companyName",
+      label: "Buyer / Firm",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-semibold text-[#1e2a4a] text-sm">{row.companyName || "Unknown"}</span>,
+    },
+    {
+      key: "bookType",
+      label: "Book",
+      sortable: true,
+      filterable: true,
+      valueMode: "predefined",
+      options: [
+        { label: "CC Book", value: "CC" },
+        { label: "CS Book", value: "CS" },
+      ],
+      className: "text-center",
+      headerClassName: "text-center",
+      render: (row) => (
+        <span
+          className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold ${
+            row.bookType === "CC" ? "bg-blue-100 text-blue-700" : "bg-green-100 text-green-700"
+          }`}
+        >
+          {row.bookType}
+        </span>
+      ),
+    },
+    {
+      key: "transactionType",
+      label: "Type",
+      sortable: true,
+      filterable: true,
+      valueMode: "predefined",
+      options: [
+        { label: "Sale", value: "sale" },
+        { label: "Payment", value: "payment" },
+      ],
+      className: "text-center",
+      headerClassName: "text-center",
+      render: (row) => (
+        <span
+          className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold ${
+            row.transactionType === "sale" ? "bg-[#c4703f]/15 text-[#c4703f]" : "bg-emerald-100 text-emerald-800"
+          }`}
+        >
+          {row.transactionType === "sale" ? "Sale" : "Payment"}
+        </span>
+      ),
+    },
+    {
+      key: "transactionDate",
+      label: "Tx Date",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-mono text-xs text-slate-600">
+          {row.transactionDate ? new Date(row.transactionDate).toLocaleDateString("en-IN") : "-"}
+        </span>
+      ),
+    },
+    {
+      key: "dueDate",
+      label: "Due Date",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-mono text-xs text-slate-600">
+          {row.dueDate ? new Date(row.dueDate).toLocaleDateString("en-IN") : "-"}
+        </span>
+      ),
+    },
+    {
+      key: "totalQuantity",
+      label: "Qty",
+      sortable: true,
+      className: "text-right font-mono",
+      headerClassName: "text-right",
+      render: (row) => <span className="font-mono text-xs text-slate-700">{row.totalQuantity || 0}</span>,
+    },
+    {
+      key: "amount",
+      label: "Amount",
+      sortable: true,
+      className: "text-right font-mono",
+      headerClassName: "text-right",
+      render: (row) => (
+        <span
+          className={`font-mono text-xs font-semibold ${
+            row.transactionType === "sale" ? "text-red-600" : "text-emerald-600"
+          }`}
+        >
+          {row.transactionType === "sale" ? "+" : "-"} {formatCurrency(row.amount)}
+        </span>
+      ),
+    },
+    {
+      key: "checkNumber",
+      label: "Check No.",
+      sortable: true,
+      filterable: true,
+      render: (row) => <span className="font-mono text-xs text-slate-600">{row.checkNumber || "—"}</span>,
+    },
+    {
+      key: "billNumber",
+      label: "Bill No.",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        row.billNumber ? (
+          <span className="font-mono text-xs font-semibold text-blue-600">{row.billNumber}</span>
+        ) : (
+          <span className="text-xs text-slate-400">—</span>
+        )
+      ),
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      filterable: false,
+      headerClassName: "text-center",
+      className: "text-center",
+      render: (row) => (
+        <div className="flex items-center justify-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openEdit(row)}
+            className="h-8 w-8 text-slate-500 hover:text-[#c4703f] hover:bg-orange-50"
+            title="Edit Transaction"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setDeleteTarget(row)}
+            className="h-8 w-8 text-slate-500 hover:text-red-600 hover:bg-red-50"
+            title="Archive Transaction"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-[#1e2a4a]">Transactions</h1>
-          <p className="text-sm text-[#3d4f6f] mt-1">Alpha CC &amp; CS Ledger</p>
+          <h1 className="text-2xl font-bold text-[#1e2a4a] flex items-center gap-2">
+            <BookOpen className="w-6 h-6 text-[#c4703f]" /> Transactions & Ledger
+          </h1>
+          <p className="text-[#6b7280] text-sm">Alpha CC (Credit) & CS (Cash) Ledger entries.</p>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2 bg-[#e8e0d4] rounded-full p-1">
-            {(["ALL", "CC", "CS"] as const).map((type) => (
+        <Button
+          onClick={() => {
+            setEditingId(null);
+            setForm({ ...emptyForm, transactionDate: new Date().toLocaleDateString("en-IN").replace(/\//g, "/") });
+            setModalOpen(true);
+          }}
+          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white gap-1.5 self-end sm:self-auto"
+        >
+          <Plus className="w-4 h-4" /> New Transaction
+        </Button>
+      </div>
+
+      {/* Unified Table */}
+      <DataTable
+        title="Transaction Records"
+        subtitle="Manage daily sales, receipts, and check payments"
+        columns={columns}
+        data={apiData?.items || []}
+        loading={isLoading}
+        defaultSortKey="id"
+        defaultSortDirection="desc"
+        searchPlaceholder="Search buyer, check number, bill number..."
+        quickFilterSlot={
+          <div className="flex items-center gap-1.5 bg-slate-200/70 p-1 rounded-lg">
+            {(["ALL", "CC", "CS"] as const).map((book) => (
               <button
-                key={type}
-                onClick={() => { setBookType(type); table.setPage(1); }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-all ${
-                  bookType === type ? "bg-white text-[#1e2a4a] shadow-sm" : "text-[#3d4f6f]"
+                key={book}
+                onClick={() => setBookTypeFilter(book)}
+                className={`px-3 py-1 rounded-md text-xs font-semibold transition-all ${
+                  bookTypeFilter === book
+                    ? "bg-[#1e2a4a] text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                {type === "ALL" ? "All" : type}
+                {book === "ALL" ? "All Books" : `${book} Book`}
               </button>
             ))}
           </div>
-          <Button
-            onClick={() => {
-              setEditingId(null);
-              setForm({ ...emptyForm, transactionDate: new Date().toLocaleDateString("en-IN").replace(/\//g, "/") });
-              setModalOpen(true);
-            }}
-            className="bg-[#c4703f] hover:bg-[#a85d32] text-white"
+        }
+        headerActionsSlot={
+          <select
+            value={txTypeFilter}
+            onChange={(e) => setTxTypeFilter(e.target.value as any)}
+            className="h-9 px-3 rounded-md border border-slate-300 bg-white text-xs text-slate-700 outline-none focus:border-[#c4703f]"
           >
-            <Plus className="w-4 h-4 mr-1" />
-            New Transaction
-            <kbd className="ml-2 text-[10px] bg-[#a85d32] px-1.5 py-0.5 rounded">Ctrl+N</kbd>
-          </Button>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-wrap gap-3">
-        <div className="relative flex-1 min-w-[200px] max-w-[300px]">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#3d4f6f]" />
-          <Input
-            placeholder="Search buyer, check no, bill no..."
-            value={table.search}
-            onChange={(e) => table.setSearch(e.target.value)}
-            className="pl-9 bg-white border-[#d9cfc0]"
-          />
-        </div>
-        <select
-          value={txType}
-          onChange={(e) => { setTxType(e.target.value as any); table.setPage(1); }}
-          className="px-3 py-2 rounded-md border border-[#d9cfc0] bg-white text-sm text-[#1e2a4a] focus:outline-none focus:ring-2 focus:ring-[#c4703f]/15"
-        >
-          <option value="ALL">All Types</option>
-          <option value="sale">sale</option>
-          <option value="payment">Payment Received</option>
-        </select>
-      </div>
-
-      {/* Search info */}
-      {table.isSearchActive && (
-        <div className="text-sm text-[#3d4f6f] bg-blue-50 px-3 py-2 rounded-md">
-          Showing {table.totalFiltered} matching results (search active — no pagination)
-        </div>
-      )}
-
-      {/* Table */}
-      <Card className="border-[#d9cfc0] bg-white">
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="bg-[#f5f0e8] border-b border-[#e8e0d4] text-xs text-[#3d4f6f] uppercase tracking-wider">
-                  <SortableHeader label="ID" sortKey="id" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} className="w-16" />
-                  <SortableHeader label="Buyer" sortKey="companyName" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Book" sortKey="bookType" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="center" className="w-20" />
-                  <SortableHeader label="Type" sortKey="transactionType" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="center" />
-                  <SortableHeader label="Date" sortKey="transactionDate" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Due Date" sortKey="dueDate" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Qty" sortKey="totalQuantity" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" className="w-20" />
-                  <SortableHeader label="Amount" sortKey="amount" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} align="right" />
-                  <SortableHeader label="Check No." sortKey="checkNumber" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <SortableHeader label="Bill No." sortKey="billNumber" currentSortKey={table.sortConfig?.key || null} sortDirection={table.sortConfig?.direction || null} onSort={table.handleSort} />
-                  <th className="py-3 px-4 font-semibold text-center w-28">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading ? (
-                  Array.from({ length: 8 }).map((_, i) => (
-                    <tr key={i} className="border-b border-[#f5f0e8]">
-                      {Array.from({ length: 11 }).map((_, j) => (
-                        <td key={j} className="py-3 px-4">
-                          <div className="h-4 bg-[#e8e0d4] rounded animate-pulse" />
-                        </td>
-                      ))}
-                    </tr>
-                  ))
-                ) : table.filteredData.length === 0 ? (
-                  <tr>
-                    <td colSpan={11} className="py-8 text-center text-sm text-[#3d4f6f]">
-                      {table.search ? "No matching transactions found" : "No transactions found"}
-                    </td>
-                  </tr>
-                ) : (
-                  table.filteredData.map((tx: any) => (
-                    <tr key={tx.id} className="border-b border-[#f5f0e8] hover:bg-[#f5f0e8]/50 transition-colors">
-                      <td className="py-3 px-4 text-sm font-mono text-[#3d4f6f]">#{tx.id}</td>
-                      <td className="py-3 px-4 text-sm font-medium text-[#1e2a4a]">{tx.companyName || "Unknown"}</td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold ${
-                          tx.bookType === "CC" ? "bg-blue-100 text-blue-700" : "bg-green-100 text-green-700"
-                        }`}>
-                          {tx.bookType}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-bold ${
-                          tx.transactionType === "sale" ? "bg-[#c4703f]/10 text-[#c4703f]" : "bg-green-100 text-green-700"
-                        }`}>
-                          {tx.transactionType === "sale" ? "sale" : "Payment"}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-sm text-[#3d4f6f] font-mono">
-                        {tx.transactionDate ? new Date(tx.transactionDate).toLocaleDateString("en-IN") : "-"}
-                      </td>
-                      <td className="py-3 px-4 text-sm text-[#3d4f6f] font-mono">
-                        {tx.dueDate ? new Date(tx.dueDate).toLocaleDateString("en-IN") : "-"}
-                      </td>
-                      <td className="py-3 px-4 text-sm text-right font-mono">{tx.totalQuantity || 0}</td>
-                      <td className={`py-3 px-4 text-sm text-right font-mono font-semibold ${
-                        tx.transactionType === "sale" ? "text-red-600" : "text-green-600"
-                      }`}>
-                        {tx.transactionType === "sale" ? "+" : "-"} {formatCurrency(tx.amount)}
-                      </td>
-                      <td className="py-3 px-4 text-sm text-[#3d4f6f] font-mono">{tx.checkNumber || "-"}</td>
-                      <td className="py-3 px-4 text-sm text-[#1e2a4a] font-mono font-semibold">
-                        {tx.billNumber ? (
-                           <span className="text-blue-600">{tx.billNumber}</span>
-                        ) : "-"}
-                      </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center justify-center gap-1">
-                          <button onClick={() => openEdit(tx)} className="p-1.5 rounded hover:bg-[#f5f0e8] transition-colors" title="Edit">
-                            <Pencil className="w-4 h-4 text-[#3d4f6f]" />
-                          </button>
-                          <button onClick={() => openDelete(tx.id)} className="p-1.5 rounded hover:bg-red-50 transition-colors" title="Archive">
-                            <Trash2 className="w-4 h-4 text-red-500" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination - only show when no search */}
-          {!table.isSearchActive && table.totalPages > 1 && (
-            <div className="flex items-center justify-between px-4 py-3 border-t border-[#e8e0d4]">
-              <p className="text-sm text-[#3d4f6f]">
-                Page {table.page} of {table.totalPages} ({apiData?.total || 0} total)
-              </p>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page - 1)}
-                  disabled={table.page <= 1}
-                  className="border-[#d9cfc0] h-8 w-8 p-0"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page + 1)}
-                  disabled={table.page >= table.totalPages}
-                  className="border-[#d9cfc0] h-8 w-8 p-0"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+            <option value="ALL">All Types (Sales & Payments)</option>
+            <option value="sale">Sales Only</option>
+            <option value="payment">Payments Received Only</option>
+          </select>
+        }
+      />
 
       {/* Create/Edit Modal */}
       {modalOpen && (
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto bg-[#fbfaf7]">
             <DialogHeader>
-              <DialogTitle className="text-lg text-[#1e2a4a] flex items-center gap-2">
+              <DialogTitle className="text-xl font-bold text-[#1e2a4a] flex items-center gap-2">
                 <FileText className="w-5 h-5 text-[#c4703f]" />
-                {editingId ? "Edit Transaction" : "New Transaction"}
+                {editingId ? "Edit Transaction Entry" : "Record New Transaction"}
               </DialogTitle>
             </DialogHeader>
-            <div className="space-y-4 pt-4">
+            <div className="space-y-4 pt-2">
               {form.billNumber && (
-                <div className="space-y-2">
-                  <Label className="text-[#1e2a4a]">Linked Bill Number</Label>
+                <div className="space-y-1">
+                  <Label className="text-[#1e2a4a]">Linked Tax Invoice</Label>
                   <Input
                     value={form.billNumber}
                     readOnly
-                    className="bg-gray-100 border-[#d9cfc0] font-mono text-blue-600 font-semibold cursor-not-allowed"
+                    className="bg-[#f0e8dc] border-[#dfd5c6] font-mono text-blue-700 font-semibold cursor-not-allowed"
                   />
-                  <p className="text-xs text-gray-500">Transaction is linked to a bill. Only limited fields can be modified.</p>
+                  <p className="text-xs text-slate-500">Transaction linked to tax invoice. Financial fields are managed via Bills.</p>
                 </div>
               )}
 
-              <div className="space-y-2">
-                <Label className="text-[#1e2a4a]">Buyer *</Label>
+              <div className="space-y-1.5">
+                <Label className="text-[#1e2a4a]">Buyer / Firm Name *</Label>
                 <select
                   value={form.buyerId}
                   onChange={(e) => setForm({ ...form, buyerId: Number(e.target.value) })}
-                  className="w-full px-3 py-2 rounded-md border border-[#d9cfc0] bg-[#f5f0e8] text-sm focus:outline-none focus:ring-2 focus:ring-[#c4703f]/15"
+                  className="w-full h-9 px-3 rounded-md border border-[#dfd5c6] bg-white text-sm focus:border-[#c4703f] outline-none"
                   disabled={!!form.billNumber}
                 >
                   <option value={0}>Select buyer...</option>
@@ -523,7 +502,7 @@ export default function Transactions() {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Book Type *</Label>
                   <div className="flex gap-2">
                     {(["CC", "CS"] as const).map((bt) => (
@@ -531,19 +510,19 @@ export default function Transactions() {
                         key={bt}
                         type="button"
                         onClick={() => handleBookTypeChange(bt)}
-                        className={`flex-1 px-3 py-2 rounded-md text-sm font-medium transition-all ${
+                        className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition-all ${
                           form.bookType === bt
                             ? "bg-[#c4703f] text-white"
-                            : "bg-[#f5f0e8] border border-[#d9cfc0] text-[#3d4f6f] hover:bg-[#e8e0d4]"
+                            : "bg-white border border-[#dfd5c6] text-[#3d4f6f] hover:bg-slate-100"
                         }`}
                         disabled={!!form.billNumber}
                       >
-                        {bt}
+                        {bt} Book
                       </button>
                     ))}
                   </div>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Transaction Type *</Label>
                   <div className="flex gap-2">
                     {(["sale", "payment"] as const).map((tt) => (
@@ -551,14 +530,14 @@ export default function Transactions() {
                         key={tt}
                         type="button"
                         onClick={() => handleTxTypeChange(tt)}
-                        className={`flex-1 px-3 py-2 rounded-md text-sm font-medium transition-all ${
+                        className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition-all ${
                           form.transactionType === tt
-                            ? tt === "sale" ? "bg-red-500 text-white" : "bg-green-500 text-white"
-                            : "bg-[#f5f0e8] border border-[#d9cfc0] text-[#3d4f6f] hover:bg-[#e8e0d4]"
+                            ? tt === "sale" ? "bg-red-600 text-white" : "bg-emerald-600 text-white"
+                            : "bg-white border border-[#dfd5c6] text-[#3d4f6f] hover:bg-slate-100"
                         }`}
                         disabled={!!form.billNumber}
                       >
-                        {tt === "sale" ? "sale" : "Payment"}
+                        {tt === "sale" ? "Sale" : "Payment"}
                       </button>
                     ))}
                   </div>
@@ -566,14 +545,14 @@ export default function Transactions() {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Transaction Date *</Label>
                   <SmartDateInput
                     value={form.transactionDate}
                     onChange={(val) => setForm({ ...form, transactionDate: val })}
                   />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Due Date</Label>
                   <SmartDateInput
                     value={form.dueDate}
@@ -584,70 +563,65 @@ export default function Transactions() {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <Label className="text-[#1e2a4a]">Amount (₹) *</Label>
                   <Input
                     type="number"
                     value={form.amount || ""}
                     onChange={(e) => setForm({ ...form, amount: parseFloat(e.target.value) || 0 })}
                     placeholder="0.00"
-                    className="bg-[#f5f0e8] border-[#d9cfc0] text-right font-mono"
+                    className="bg-white border-[#dfd5c6] text-right font-mono focus-visible:ring-[#c4703f]"
                   />
                 </div>
-                <div className="space-y-2">
-                  <Label className="text-[#1e2a4a] disabled:opacity-50">Trouser Quantity</Label>
+                <div className="space-y-1.5">
+                  <Label className="text-[#1e2a4a]">Trouser Quantity</Label>
                   <Input
                     type="number"
                     value={form.transactionType === "payment" ? "0" : (form.totalQuantity || "")}
                     onChange={(e) => setForm({ ...form, totalQuantity: parseInt(e.target.value) || 0 })}
                     placeholder="0"
                     disabled={form.transactionType === "payment"}
-                    className="bg-[#f5f0e8] border-[#d9cfc0] text-right font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="bg-white border-[#dfd5c6] text-right font-mono disabled:opacity-50 focus-visible:ring-[#c4703f]"
                   />
                 </div>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <Label className={`text-[#1e2a4a] ${isCheckNumberDisabled ? "opacity-50" : ""}`}>Check Number</Label>
                 <Input
                   value={isCheckNumberDisabled ? "" : form.checkNumber}
                   onChange={(e) => setForm({ ...form, checkNumber: e.target.value })}
                   placeholder={isCheckNumberDisabled ? "Not applicable" : "Enter Check Number"}
-                  className="bg-[#f5f0e8] border-[#d9cfc0] font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="bg-white border-[#dfd5c6] font-mono disabled:opacity-50 focus-visible:ring-[#c4703f]"
                   disabled={isCheckNumberDisabled}
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 pt-1">
                 <input
                   type="checkbox"
                   id="includeInReporting"
                   checked={reportingCheckboxValue}
                   disabled={isReportingDisabled}
                   onChange={(e) => setForm({ ...form, includeInReporting: e.target.checked })}
-                  className="w-4 h-4 rounded border-[#d9cfc0] text-[#c4703f] focus:ring-[#c4703f] disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-4 h-4 rounded border-[#dfd5c6] text-[#c4703f] focus:ring-[#c4703f]"
                 />
-                <Label htmlFor="includeInReporting" className={`text-sm text-[#3d4f6f] cursor-pointer ${isReportingDisabled ? "opacity-50 cursor-not-allowed" : ""}`}>
-                  Include in reporting
+                <Label htmlFor="includeInReporting" className={`text-xs text-slate-700 cursor-pointer ${isReportingDisabled ? "opacity-50" : ""}`}>
+                  Include in sales matrix reporting
                 </Label>
               </div>
 
-              <div className="flex gap-3 pt-2">
+              <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+                <Button variant="outline" onClick={() => { setModalOpen(false); setEditingId(null); }} className="border-[#dfd5c6]">
+                  Cancel
+                </Button>
                 <Button
                   onClick={handleSave}
                   disabled={createMutation.isPending || updateMutation.isPending}
-                  className="flex-1 bg-[#c4703f] hover:bg-[#a85d32] text-white"
+                  className="bg-[#c4703f] hover:bg-[#b05e2f] text-white gap-1.5"
                 >
-                  <Save className="w-4 h-4 mr-2" />
-                  {editingId ? "Update" : "Save"}
-                  <kbd className="ml-2 text-[10px] bg-[#a85d32] px-1.5 py-0.5 rounded">Ctrl+S</kbd>
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => { setModalOpen(false); setEditingId(null); }}
-                  className="border-[#d9cfc0]"
-                >
-                  Cancel
+                  <Save className="w-4 h-4" />
+                  {editingId ? "Update Entry" : "Save Entry"}
                 </Button>
               </div>
             </div>
@@ -655,56 +629,20 @@ export default function Transactions() {
         </Dialog>
       )}
 
-      {/* Delete Modal */}
-      {deleteModalOpen && (
-        <Dialog open={deleteModalOpen} onOpenChange={setDeleteModalOpen}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle className="text-lg text-[#1e2a4a] flex items-center gap-2">
-                <AlertCircle className="w-5 h-5 text-red-500" />
-                Archive Transaction
-              </DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 pt-4">
-              <p className="text-sm text-[#3d4f6f]">
-                This will soft-delete the transaction. It will remain visible in reports but marked as archived.
-              </p>
-              <div className="space-y-2">
-                <Label className="text-[#1e2a4a]">Reason for archiving *</Label>
-                <textarea
-                  value={deleteReason}
-                  onChange={(e) => setDeleteReason(e.target.value)}
-                  placeholder="Enter reason..."
-                  className="w-full px-3 py-2 rounded-md border border-[#d9cfc0] bg-[#f5f0e8] text-sm focus:outline-none focus:ring-2 focus:ring-[#c4703f]/15 min-h-[80px] resize-none"
-                />
-              </div>
-              <div className="flex gap-3 pt-2">
-                <Button
-                  onClick={() => {
-                    if (!deleteReason.trim()) {
-                      toast({ title: "Required", description: "Please provide a reason", variant: "destructive" });
-                      return;
-                    }
-                    if (deletingId) deleteMutation.mutate({ id: deletingId, reason: deleteReason });
-                  }}
-                  disabled={deleteMutation.isPending}
-                  className="flex-1 bg-red-500 hover:bg-red-600 text-white"
-                >
-                  <Trash2 className="w-4 h-4 mr-2" />
-                  {deleteMutation.isPending ? "Archiving..." : "Archive"}
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => { setDeleteModalOpen(false); setDeletingId(null); }}
-                  className="border-[#d9cfc0]"
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
-      )}
+      {/* Delete Confirmation Dialog */}
+      <DeleteConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        entityName="Transaction"
+        itemIdentifier={`#${deleteTarget?.id} (${deleteTarget?.companyName})`}
+        warningMessage="This will soft-delete/archive the transaction from active ledgers. A detailed log will be recorded in audit history."
+        isPending={deleteMutation.isPending}
+        onConfirm={(reason) => {
+          if (deleteTarget) {
+            deleteMutation.mutate({ id: deleteTarget.id, reason });
+          }
+        }}
+      />
     </div>
   );
 }

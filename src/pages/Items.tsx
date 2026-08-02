@@ -1,7 +1,5 @@
-// items.tsx
 import { useState } from "react";
-import { Plus, Search, Pencil, Trash2, Tag } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Plus, Pencil, Trash2, Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -9,8 +7,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { trpc } from "@/providers/trpc";
 import { useToast } from "@/hooks/use-toast";
-import { useTableState } from "@/hooks/useTableState";
-import { SortableHeader } from "@/components/SortableHeader";
+import { DataTable, type ColumnDef } from "@/components/ui/data-table";
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog";
 
 interface ItemFormData {
   name: string;
@@ -36,17 +34,12 @@ export default function Items() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [form, setForm] = useState<ItemFormData>({ ...emptyForm });
 
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+
   const utils = trpc.useUtils();
   const { data, isLoading } = trpc.item.list.useQuery();
   const { data: catData } = trpc.category.list.useQuery();
   const categories = catData?.categories || [];
-
-  const table = useTableState({
-    data: data?.items || [],
-    searchFields: ["name", "hsnCode", "unit", "categoryName"],
-    defaultSortKey: "name",
-    defaultSortDirection: "asc",
-  });
 
   const createMutation = trpc.item.create.useMutation({
     onSuccess: () => {
@@ -72,7 +65,8 @@ export default function Items() {
   const deleteMutation = trpc.item.delete.useMutation({
     onSuccess: () => {
       utils.item.list.invalidate();
-      toast({ title: "Success", description: "Item deleted successfully" });
+      toast({ title: "Success", description: "Item deleted and logged to audit trail" });
+      setDeleteTarget(null);
     },
     onError: (err) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -109,11 +103,123 @@ export default function Items() {
     }
   };
 
-  const handleDelete = (id: number) => {
-    if (confirm("Are you sure you want to delete this item?")) {
-      deleteMutation.mutate({ id });
-    }
-  };
+  const categoryOptions = [
+    { label: "Uncategorized", value: "" },
+    ...categories.map((c: any) => ({ label: c.name, value: c.name })),
+  ];
+
+  const columns: ColumnDef<any>[] = [
+    {
+      key: "name",
+      label: "Item Name",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-semibold text-[#1e2a4a] text-sm">{row.name}</span>
+      ),
+    },
+    {
+      key: "categoryName",
+      label: "Category",
+      sortable: true,
+      filterable: true,
+      valueMode: "predefined",
+      options: categoryOptions,
+      render: (row) => (
+        row.categoryName ? (
+          <span className="px-2.5 py-0.5 text-xs font-medium rounded-full bg-[#e8e0d4] text-[#1e2a4a]">
+            {row.categoryName}
+          </span>
+        ) : (
+          <span className="text-slate-400 italic text-xs">Uncategorized</span>
+        )
+      ),
+    },
+    {
+      key: "hsnCode",
+      label: "HSN Code",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="font-mono text-xs text-slate-600">{row.hsnCode}</span>
+      ),
+    },
+    {
+      key: "listPrice",
+      label: "List Price",
+      sortable: true,
+      filterable: true,
+      className: "text-right",
+      headerClassName: "text-right",
+      render: (row) => (
+        <span className="font-mono font-semibold text-[#1e2a4a]">
+          ₹{parseFloat(row.listPrice).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ),
+    },
+    {
+      key: "unit",
+      label: "Unit",
+      sortable: true,
+      filterable: true,
+      render: (row) => (
+        <span className="text-slate-600 text-xs">{row.unit}</span>
+      ),
+    },
+    {
+      key: "taxPercent",
+      label: "GST Rate",
+      sortable: true,
+      filterable: true,
+      className: "text-right",
+      headerClassName: "text-right",
+      render: (row) => (
+        <span className="font-mono text-slate-600 text-xs">{parseFloat(row.taxPercent)}%</span>
+      ),
+    },
+    {
+      key: "actions",
+      label: "Actions",
+      sortable: false,
+      filterable: false,
+      headerClassName: "text-right",
+      className: "text-right",
+      render: (row) => (
+        <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => openEdit(row)}
+            className="h-8 w-8 text-slate-500 hover:text-[#c4703f] hover:bg-orange-50"
+            title="Edit Item"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </Button>
+          {row.name?.trim().toLowerCase() === "trousers" ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled
+              className="h-8 w-8 text-slate-300 cursor-not-allowed opacity-40"
+              title="Default system item 'Trousers' cannot be deleted"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setDeleteTarget(row)}
+              className="h-8 w-8 text-slate-500 hover:text-red-600 hover:bg-red-50"
+              title="Delete Item"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -123,7 +229,7 @@ export default function Items() {
           <h1 className="text-2xl font-bold text-[#1e2a4a] flex items-center gap-2">
             <Tag className="w-6 h-6 text-[#c4703f]" /> Item Catalog
           </h1>
-          <p className="text-[#6b7280] text-sm">Manage products, HSN codes, tax structures, and price lists.</p>
+          <p className="text-[#6b7280] text-sm">Manage products, HSN codes, GST rates, and price lists.</p>
         </div>
         <Button
           onClick={() => {
@@ -131,172 +237,21 @@ export default function Items() {
             setForm({ ...emptyForm });
             setModalOpen(true);
           }}
-          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white self-end sm:self-auto"
+          className="bg-[#c4703f] hover:bg-[#b05e2f] text-white self-end sm:self-auto gap-1.5"
         >
-          <Plus className="w-4 h-4 mr-1.5" /> New Item
+          <Plus className="w-4 h-4" /> New Item
         </Button>
       </div>
 
-      {/* Main Card */}
-      <Card className="border-none shadow-sm bg-white overflow-hidden rounded-xl">
-        <CardContent className="p-0">
-          {/* Filters Bar */}
-          <div className="p-4 border-b border-[#ebdcc5]/40 bg-[#fbfaf7] flex flex-col sm:flex-row gap-3 items-center justify-between">
-            <div className="relative w-full sm:max-w-xs">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-              <Input
-                placeholder="Search by name, HSN, or category..."
-                value={table.search}
-                onChange={(e) => table.setSearch(e.target.value)}
-                className="pl-9 bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
-              />
-            </div>
-            <div className="text-xs text-gray-500 font-mono">
-              Total Items: {table.totalFiltered}
-            </div>
-          </div>
-
-          {/* Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-[#f0e8dc] text-[#1e2a4a] text-xs uppercase font-semibold">
-                  <SortableHeader
-                    label="Item Name"
-                    sortKey="name"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Category"
-                    sortKey="categoryName"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="HSN/SAC Code"
-                    sortKey="hsnCode"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="List Price"
-                    sortKey="listPrice"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                    align="right"
-                  />
-                  <SortableHeader
-                    label="Unit"
-                    sortKey="unit"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                  />
-                  <SortableHeader
-                    label="Tax Rate"
-                    sortKey="taxPercent"
-                    currentSortKey={table.sortConfig?.key as string}
-                    sortDirection={table.sortConfig?.direction || null}
-                    onSort={table.handleSort}
-                    align="right"
-                  />
-                  <th className="py-3 px-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#ebdcc5]/20 text-sm">
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={7} className="text-center py-8 text-gray-400">
-                      Loading items from database...
-                    </td>
-                  </tr>
-                ) : table.filteredData.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="text-center py-8 text-gray-400">
-                      No items found matching search filters.
-                    </td>
-                  </tr>
-                ) : (
-                  table.filteredData.map((item: any) => (
-                    <tr key={item.id} className="hover:bg-[#fbf9f5] transition-colors">
-                      <td className="py-3.5 px-4 font-medium text-[#1e2a4a]">{item.name}</td>
-                      <td className="py-3.5 px-4 text-gray-600">
-                        {item.categoryName ? (
-                          <span className="px-2 py-0.5 text-xs rounded-full bg-[#e8e0d4] text-[#1e2a4a]">{item.categoryName}</span>
-                        ) : (
-                          <span className="text-gray-400 italic">Uncategorized</span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono text-gray-600">{item.hsnCode}</td>
-                      <td className="py-3.5 px-4 text-right font-semibold font-mono text-[#1e2a4a]">
-                        ₹{parseFloat(item.listPrice).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </td>
-                      <td className="py-3.5 px-4 text-gray-600">{item.unit}</td>
-                      <td className="py-3.5 px-4 text-right font-mono text-gray-600">{parseFloat(item.taxPercent)}%</td>
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => openEdit(item)}
-                            className="h-8 w-8 text-gray-500 hover:text-[#c4703f] hover:bg-orange-50"
-                            title="Edit Item"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleDelete(item.id)}
-                            className="h-8 w-8 text-gray-500 hover:text-red-600 hover:bg-red-50"
-                            title="Delete Item"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pagination */}
-          {!table.isSearchActive && table.totalPages > 1 && (
-            <div className="p-4 border-t border-[#ebdcc5]/40 flex justify-between items-center bg-[#fbfaf7]">
-              <span className="text-xs text-gray-500">
-                Page {table.page} of {table.totalPages}
-              </span>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page - 1)}
-                  disabled={table.page === 1}
-                  className="h-8 px-2 border-[#dfd5c6]"
-                >
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => table.setPage(table.page + 1)}
-                  disabled={table.page === table.totalPages}
-                  className="h-8 px-2 border-[#dfd5c6]"
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Main Unified Table */}
+      <DataTable
+        title="Product Master List"
+        subtitle="Catalog of garments, trousers, pricing, and category mappings"
+        columns={columns}
+        data={data?.items || []}
+        loading={isLoading}
+        searchPlaceholder="Search name, HSN code, or category..."
+      />
 
       {/* Item Create/Edit Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
@@ -346,7 +301,7 @@ export default function Items() {
                   id="hsnCode"
                   value={form.hsnCode}
                   onChange={(e) => setForm({ ...form, hsnCode: e.target.value })}
-                  placeholder="e.g. 39231020"
+                  placeholder="e.g. 62034200"
                   required
                   className="bg-white border-[#dfd5c6] focus-visible:ring-[#c4703f]"
                 />
@@ -425,6 +380,21 @@ export default function Items() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <DeleteConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        entityName="Item"
+        itemIdentifier={deleteTarget?.name}
+        warningMessage="Are you sure you want to delete this catalog item? Past bills containing this item will retain historical line-item snapshots."
+        isPending={deleteMutation.isPending}
+        onConfirm={(reason) => {
+          if (deleteTarget) {
+            deleteMutation.mutate({ id: deleteTarget.id, reason });
+          }
+        }}
+      />
     </div>
   );
 }

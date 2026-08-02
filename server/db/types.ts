@@ -1,7 +1,7 @@
 // ============================================================
 // Shared literal types
 // ============================================================
-export type BookType = "cs" | "cc"; // cs = cash book, cc = check/credit book
+export type BookType = "cs" | "cc" | "CS" | "CC" | string;
 export type TransactionType = "sale" | "payment";
 
 // ─── User ────────────────────────────────────────────────

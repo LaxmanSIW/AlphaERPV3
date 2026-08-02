@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createRouter, publicQuery } from "../middleware";
 import { db } from "../db/engine";
-import { findAll, findById, insert, update, remove } from "../queries/connection";
+import { findAll, findById, insert, update } from "../queries/connection";
 import type { Buyer, Transaction, AuditLog } from "../queries/connection";
 
 // Get the default "Trousers" item id and dummy bill id (0)
@@ -56,8 +56,8 @@ export const transactionRouter = createRouter({
         items = items.filter(t => t.buyerId === input.buyerId);
       }
 
-      // Sort by date desc
-      items.sort((a, b) => b.transactionDate.localeCompare(a.transactionDate));
+      // Sort by id desc (latest transaction first)
+      items.sort((a, b) => b.id - a.id);
 
       const total = items.length;
 
@@ -225,8 +225,10 @@ export const transactionRouter = createRouter({
         throw new Error("This transaction was automatically created by a bill and cannot be deleted directly. It will be removed automatically if you delete or update the corresponding bill.");
       }
 
-      const result = remove<Transaction>("transactions", input.id);
-      if (!result) throw new Error("Transaction not found");
+      // Perform soft delete
+      db.prepare(
+        `UPDATE transactions SET deleted = 1, deletedReason = ?, deletedAt = datetime('now'), updatedAt = datetime('now') WHERE id = ?`
+      ).run(input.reason, input.id);
 
       // Create audit log
       insert<AuditLog>("auditLogs", {
@@ -326,7 +328,7 @@ export const transactionRouter = createRouter({
               }
             }
 
-            const info = db.prepare(
+            db.prepare(
               `INSERT INTO transactions (buyerId, bookType, transactionType, transactionDate, dueDate, amount, totalQuantity, checkNumber, includeInReporting, deleted)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
             ).run(
@@ -334,7 +336,6 @@ export const transactionRouter = createRouter({
               tx.amount, tx.quantity || null, tx.checkNumber || null,
               tx.includeInReporting ? 1 : 0,
             );
-            const txnId = info.lastInsertRowid as number;
 
             // For sale transactions, add billItem with Trousers
             if (tx.transactionType === "sale" && tx.quantity > 0) {
