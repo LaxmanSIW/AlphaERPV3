@@ -11,10 +11,12 @@ import About from "@/pages/About";
 import Settings from "@/pages/Settings";
 import Bills from "@/pages/Bills";
 import Items from "@/pages/Items";
-import Categories from "@/pages/categories";
+import Categories from "@/pages/Categories";
 import Transports from "@/pages/Transports";
 import NotFound from "@/pages/NotFound";
 import { useAuth } from "@/hooks/useAuth";
+
+import { WorkflowTablePage } from "@/pages/WorkflowTablePage";
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -155,6 +157,16 @@ export default function App() {
           <RequireAuth>
             <Layout>
               <Settings />
+            </Layout>
+          </RequireAuth>
+        }
+      />
+        <Route
+        path="/table/:tableName"
+        element={
+          <RequireAuth>
+            <Layout>
+              <WorkflowTablePage />
             </Layout>
           </RequireAuth>
         }

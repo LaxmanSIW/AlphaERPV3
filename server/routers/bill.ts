@@ -137,10 +137,10 @@ export const billRouter = createRouter({
       });
 
       if (input?.sortBy) {
-        const key = input.sortBy as any;
+        const key = input.sortBy as string;
         bills.sort((a, b) => {
-          let valA = a[key];
-          let valB = b[key];
+          const valA = (a as any)[key];
+          const valB = (b as any)[key];
           if (key === "totalAmount" || key === "subtotal" || key === "id") {
             const numA = parseFloat(String(valA || 0));
             const numB = parseFloat(String(valB || 0));
